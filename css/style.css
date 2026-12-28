@@ -421,6 +421,8 @@ canvas.preview {
   padding: 2px 8px;
   border-radius: 999px;
   z-index: 2;
+  pointer-events: none;
+  transition: opacity 0.15s linear;
 }
 .toast {
   position: fixed;

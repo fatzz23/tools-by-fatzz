@@ -777,6 +777,12 @@ function updateBA() {
      dipotong oleh lebar div .before. */
   before.style.width = pct + "%";
   $("ba-hd-line").style.left = pct + "%";
+  /* Label memudar saat areanya menyempit, kayak di Wink:
+     garis jauh ke kiri -> "Sebelum" hilang, jauh ke kanan
+     -> "Sesudah" hilang. */
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+  $("ba-hd-tag-before").style.opacity = clamp01((pct - 5) / 15);
+  $("ba-hd-tag-after").style.opacity = clamp01((95 - pct) / 15);
   const bc = $("cv-hd-before");
   bc.style.width = wrap.clientWidth + "px";
   bc.style.height = wrap.clientHeight + "px";

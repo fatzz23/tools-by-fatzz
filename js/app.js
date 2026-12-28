@@ -1066,6 +1066,7 @@ let bgSeg = null;
 let bgSegPromise = null;
 let bgSegGagal = false;
 let bgMaskCache = null;
+let bgMaskPromise = null;
 let bgHalusCache = null;
 let bgProses = 0;
 let bgSegAntre = Promise.resolve();
@@ -1170,6 +1171,164 @@ async function ambilMaskSebenarnya(sumber, w, h) {
   return mask;
 }
 
+/* Foto kolase: cari garis pemisah hitam/gelap yang lurus
+   membentang penuh, lalu pecah jadi panel-panelnya.
+   Segmentasi per panel biasanya lebih rapi daripada
+   sekali jalan untuk foto grid, karena modelnya memang
+   dibuat untuk satu orang dalam satu frame. */
+function deteksiPanelKolase(data, w, h) {
+  if (w < 120 || h < 120) return null;
+  const gelap = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) {
+    const i = p * 4;
+    gelap[p] =
+      data[i + 3] < 16 ||
+      (data[i] <= 60 && data[i + 1] <= 60 && data[i + 2] <= 60)
+        ? 1
+        : 0;
+  }
+
+  function cariGaris(rect) {
+    const langkahX = Math.max(1, Math.ceil(rect.w / 900));
+    const langkahY = Math.max(1, Math.ceil(rect.h / 900));
+    const pecahanBaris = new Float32Array(rect.h);
+    const pecahanKolom = new Float32Array(rect.w);
+    for (let y = 0; y < rect.h; y++) {
+      let gelapCount = 0;
+      let total = 0;
+      const baris = (rect.y + y) * w;
+      for (let x = 0; x < rect.w; x += langkahX) {
+        gelapCount += gelap[baris + rect.x + x];
+        total++;
+      }
+      pecahanBaris[y] = total ? gelapCount / total : 0;
+    }
+    for (let x = 0; x < rect.w; x++) {
+      let gelapCount = 0;
+      let total = 0;
+      for (let y = 0; y < rect.h; y += langkahY) {
+        gelapCount += gelap[(rect.y + y) * w + rect.x + x];
+        total++;
+      }
+      pecahanKolom[x] = total ? gelapCount / total : 0;
+    }
+
+    const calon = [];
+    function kumpulkan(pecahan, panjang, arah) {
+      const minSisi = Math.max(36, Math.round(panjang * 0.06));
+      const maksTebal = Math.min(64, Math.max(14, Math.round(panjang * 0.1)));
+      let i = minSisi;
+      while (i < panjang - minSisi) {
+        if (pecahan[i] < 0.88) {
+          i++;
+          continue;
+        }
+        const awal = i;
+        let jumlah = 0;
+        while (i < panjang - minSisi && pecahan[i] >= 0.88) {
+          jumlah += pecahan[i];
+          i++;
+        }
+        const tebal = i - awal;
+        const rata = jumlah / tebal;
+        if ((tebal >= 2 || rata >= 0.98) && tebal <= maksTebal) {
+          const tengah = (awal + i) / 2;
+          const seimbang = 1 - Math.abs(tengah - panjang / 2) / panjang;
+          calon.push({ arah, awal, akhir: i, skor: rata + seimbang * 0.02 });
+        }
+      }
+    }
+    kumpulkan(pecahanBaris, rect.h, "baris");
+    kumpulkan(pecahanKolom, rect.w, "kolom");
+    calon.sort((a, b) => b.skor - a.skor);
+    return calon[0] || null;
+  }
+
+  let jumlahPanel = 0;
+  let terlaluBanyak = false;
+  function bagi(rect) {
+    if (terlaluBanyak) return [];
+    const garis = cariGaris(rect);
+    if (!garis) {
+      jumlahPanel++;
+      if (jumlahPanel > 8) terlaluBanyak = true;
+      return [rect];
+    }
+    if (garis.arah === "baris") {
+      return [
+        ...bagi({ x: rect.x, y: rect.y, w: rect.w, h: garis.awal }),
+        ...bagi({
+          x: rect.x,
+          y: rect.y + garis.akhir,
+          w: rect.w,
+          h: rect.h - garis.akhir,
+        }),
+      ];
+    }
+    return [
+      ...bagi({ x: rect.x, y: rect.y, w: garis.awal, h: rect.h }),
+      ...bagi({
+        x: rect.x + garis.akhir,
+        y: rect.y,
+        w: rect.w - garis.akhir,
+        h: rect.h,
+      }),
+    ];
+  }
+
+  const panel = bagi({ x: 0, y: 0, w, h });
+  if (terlaluBanyak || panel.length < 2 || panel.length > 8) return null;
+  if (
+    panel.some(
+      (rect) => rect.w < 48 || rect.h < 48 || rect.w * rect.h < w * h * 0.015,
+    )
+  )
+    return null;
+  panel.sort((a, b) => a.y - b.y || a.x - b.x);
+  return panel;
+}
+
+function buatSumberModel(cv, x, y, w, h) {
+  /* Input model diperbesar 1,5-2x (maks 1536px) biar
+     mask-nya lebih halus, lalu mask dipetakan balik
+     ke ukuran panel/foto di ambilMaskOrang. */
+  const skala = Math.min(2, 1536 / Math.max(w, h));
+  const sumber = makeCanvas(
+    Math.max(w, Math.round(w * skala)),
+    Math.max(h, Math.round(h * skala)),
+  );
+  const ctx = sumber.getContext("2d");
+  smoothCtx(ctx);
+  ctx.drawImage(cv, x, y, w, h, 0, 0, sumber.width, sumber.height);
+  return sumber;
+}
+
+async function ambilMaskFoto(cv, asli, w, h) {
+  const panel = deteksiPanelKolase(asli.data, w, h);
+  if (panel) {
+    try {
+      const mask = new Uint8Array(w * h);
+      for (const rect of panel) {
+        const sumber = buatSumberModel(cv, rect.x, rect.y, rect.w, rect.h);
+        const maskPanel = await ambilMaskOrang(sumber, rect.w, rect.h);
+        for (let y = 0; y < rect.h; y++) {
+          mask.set(
+            maskPanel.subarray(y * rect.w, (y + 1) * rect.w),
+            (rect.y + y) * w + rect.x,
+          );
+        }
+      }
+      return mask;
+    } catch (e) {
+      /* Kalau modelnya sendiri gagal dimuat/dijalankan,
+         sekali jalan pun akan gagal. Selain itu, coba
+         segmentasi foto utuh sebagai cadangan. */
+      if (bgSegGagal) throw e;
+    }
+  }
+  return ambilMaskOrang(buatSumberModel(cv, 0, 0, w, h), w, h);
+}
+
 /* Mask orang jadi alpha. Dilebarkan 2px biar rambut
    dan lengan tidak kemakan, lalu dihaluskan pelan.
    Makin tinggi kerapihan, makin rapat tepinya. */
@@ -1179,9 +1338,9 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
      0   = mask dilebarkan 4px, ambang rendah,
            fringe masih ikut, rambut paling aman.
      50  = dilebarkan 2px, hasil standar.
-     100 = mask dikikis 2px, ambang tinggi,
+     100 = mask dikikis 3px, ambang tinggi,
            fringe hilang, tepi paling rapat. */
-  const geser = rapi <= 50 ? 4 - rapi * 0.04 : 2 - (rapi - 50) * 0.08;
+  const geser = rapi <= 50 ? 4 - rapi * 0.04 : 2 - (rapi - 50) * 0.1;
   const radius = Math.round(Math.abs(geser));
   const lebarkan = geser >= 0;
   let halus;
@@ -1353,19 +1512,25 @@ const bgTool = imageTool("bg", async ({ img }) => {
   info.textContent = "Memproses...";
   try {
     if (!bgMaskCache || bgMaskCache.img !== img) {
-      /* Input model diperbesar 1,5-2x (maks 1536px) biar
-         mask-nya lebih halus, lalu mask dipetakan balik
-         ke ukuran foto di ambilMaskOrang. */
-      const skalaModel = Math.min(2, 1536 / Math.max(w, h));
-      const sumber = document.createElement("canvas");
-      sumber.width = Math.max(w, Math.round(w * skalaModel));
-      sumber.height = Math.max(h, Math.round(h * skalaModel));
-      const sctx = sumber.getContext("2d");
-      sctx.imageSmoothingEnabled = true;
-      sctx.imageSmoothingQuality = "high";
-      sctx.drawImage(cv, 0, 0, sumber.width, sumber.height);
-      const mask = await ambilMaskOrang(sumber, w, h);
-      bgMaskCache = { img, mask, w, h };
+      /* Geser slider pas model masih jalan tidak boleh
+         menjalankan segmentasi panel berulang-ulang. */
+      if (!bgMaskPromise || bgMaskPromise.img !== img) {
+        const janji = { img, promise: null };
+        janji.promise = ambilMaskFoto(cv, asli, w, h)
+          .then((mask) => {
+            if (bgMaskPromise === janji) bgMaskCache = { img, mask, w, h };
+            return mask;
+          })
+          .catch((e) => {
+            if (bgMaskPromise === janji) bgMaskCache = { img, gagal: true };
+            throw e;
+          })
+          .finally(() => {
+            if (bgMaskPromise === janji) bgMaskPromise = null;
+          });
+        bgMaskPromise = janji;
+      }
+      await bgMaskPromise.promise;
       if (proses !== bgProses) return;
     }
     if (bgMaskCache.gagal) throw new Error("mask nggak masuk akal");

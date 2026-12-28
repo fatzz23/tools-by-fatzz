@@ -1305,7 +1305,7 @@ function buatSumberModel(cv, x, y, w, h) {
 
 /* Sisa background kadang muncul sebagai pulau kecil yang
    terpisah dari orangnya. Buang cuma komponen yang ukurannya
-   di bawah 3% komponen terbesar di panel yang sama, jadi
+   di bawah 6% komponen terbesar di panel yang sama, jadi
    orang kedua yang ukurannya wajar tetap aman. Komponen yang
    nempel subjek, termasuk nempel diagonal, tidak disentuh. */
 function buangPulauKecil(nilai, w, h, panel) {
@@ -1351,7 +1351,7 @@ function buangPulauKecil(nilai, w, h, panel) {
     if (komponen.length < 2) continue;
     let terbesar = 0;
     for (const k of komponen) if (k.jumlah > terbesar) terbesar = k.jumlah;
-    const batas = terbesar * 0.03;
+    const batas = terbesar * 0.06;
     const buang = new Set(
       komponen.filter((k) => k.jumlah < batas).map((k) => k.id),
     );
@@ -1394,6 +1394,40 @@ async function ambilMaskFoto(cv, asli, w, h) {
   return { mask, panel: null };
 }
 
+/* Dilate (max) atau erode (min) mask, terpisah per arah.
+   Radius 0 berarti mask dikembalikan apa adanya. */
+function geserMask(nilai, w, h, radius, lebarkan) {
+  if (radius <= 0) return Float32Array.from(nilai);
+  const tahapH = new Float32Array(w * h);
+  const tahap = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const baris = y * w;
+    for (let x = 0; x < w; x++) {
+      const kiri = Math.max(0, x - radius);
+      const kanan = Math.min(w - 1, x + radius);
+      let m = nilai[baris + kiri];
+      for (let xx = kiri + 1; xx <= kanan; xx++) {
+        const v = nilai[baris + xx];
+        if (lebarkan ? v > m : v < m) m = v;
+      }
+      tahapH[baris + x] = m;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const atas = Math.max(0, y - radius);
+    const bawahY = Math.min(h - 1, y + radius);
+    for (let x = 0; x < w; x++) {
+      let m = tahapH[atas * w + x];
+      for (let yy = atas + 1; yy <= bawahY; yy++) {
+        const v = tahapH[yy * w + x];
+        if (lebarkan ? v > m : v < m) m = v;
+      }
+      tahap[y * w + x] = m;
+    }
+  }
+  return tahap;
+}
+
 /* Mask orang jadi alpha. Dilebarkan 2px biar rambut
    dan lengan tidak kemakan, lalu dihaluskan pelan.
    Makin tinggi kerapihan, makin rapat tepinya. */
@@ -1408,6 +1442,10 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
   const geser = rapi <= 50 ? 4 - rapi * 0.04 : 2 - (rapi - 50) * 0.1;
   const radius = Math.round(Math.abs(geser));
   const lebarkan = geser >= 0;
+  /* Kerapihan tinggi sekalian memutus jembatan tipis ke
+     pulau background yang nempel subjek. Di bawah 70
+     tidak dipakai, biar rambut tipis tetap aman. */
+  const buka = rapi >= 70;
   let halus;
   if (
     bgHalusCache &&
@@ -1415,38 +1453,20 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
     bgHalusCache.w === w &&
     bgHalusCache.h === h &&
     bgHalusCache.radius === radius &&
-    bgHalusCache.lebarkan === lebarkan
+    bgHalusCache.lebarkan === lebarkan &&
+    bgHalusCache.buka === buka
   ) {
     halus = bgHalusCache.halus;
   } else {
-    /* Dilate (max) atau erode (min), terpisah per arah. */
-    const tahapH = new Float32Array(total);
-    const tahap = new Float32Array(total);
-    for (let y = 0; y < h; y++) {
-      const baris = y * w;
-      for (let x = 0; x < w; x++) {
-        const kiri = Math.max(0, x - radius);
-        const kanan = Math.min(w - 1, x + radius);
-        let m = mask[baris + kiri];
-        for (let xx = kiri + 1; xx <= kanan; xx++) {
-          const v = mask[baris + xx];
-          if (lebarkan ? v > m : v < m) m = v;
-        }
-        tahapH[baris + x] = m;
-      }
+    let dasar = mask;
+    if (buka) {
+      /* Opening: erode 2px lalu dilate 2px. Tonjolan dan
+         jembatan sempit putus, badan subjek balik seperti
+         semula, lalu pulau yang baru terpisah dibuang. */
+      dasar = geserMask(geserMask(mask, w, h, 2, false), w, h, 2, true);
+      buangPulauKecil(dasar, w, h, panel);
     }
-    for (let y = 0; y < h; y++) {
-      const atas = Math.max(0, y - radius);
-      const bawahY = Math.min(h - 1, y + radius);
-      for (let x = 0; x < w; x++) {
-        let m = tahapH[atas * w + x];
-        for (let yy = atas + 1; yy <= bawahY; yy++) {
-          const v = tahapH[yy * w + x];
-          if (lebarkan ? v > m : v < m) m = v;
-        }
-        tahap[y * w + x] = m;
-      }
-    }
+    const tahap = geserMask(dasar, w, h, radius, lebarkan);
 
     /* Cek lagi setelah mask dilebarkan/dikikis, per panel
        kalau fotonya kolase. */
@@ -1472,7 +1492,7 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
       }
     }
 
-    bgHalusCache = { mask, w, h, radius, lebarkan, halus };
+    bgHalusCache = { mask, w, h, radius, lebarkan, buka, halus };
   }
   /* Ambang ikut slider dengan rentang lebar, jadi
      beda 0 dan 100 kelihatan, bukan cuma 1 piksel. */

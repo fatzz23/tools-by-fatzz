@@ -1066,6 +1066,7 @@ let bgSeg = null;
 let bgSegPromise = null;
 let bgSegGagal = false;
 let bgMaskCache = null;
+let bgHalusCache = null;
 let bgProses = 0;
 let bgSegAntre = Promise.resolve();
 
@@ -1082,7 +1083,7 @@ function muatSegmentasi() {
             "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/" +
             file,
         });
-        seg.setOptions({ modelSelection: 1, selfieMode: false });
+        seg.setOptions({ modelSelection: 0, selfieMode: false });
         seg.onResults((hasil) => {
           if (seg._tunggu) {
             const selesai = seg._tunggu;
@@ -1154,6 +1155,8 @@ async function ambilMaskSebenarnya(sumber, w, h) {
   cv.width = w;
   cv.height = h;
   const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(hasil.segmentationMask, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
   const mask = new Uint8Array(w * h);
@@ -1167,178 +1170,162 @@ async function ambilMaskSebenarnya(sumber, w, h) {
   return mask;
 }
 
-/* Mask dibersihkan dulu: pulau kecil jauh dari orang
-   dibuang, lubang background kecil di dalam area orang
-   ditutup. Terus tepinya dihaluskan dan sisa warna
-   background di tepi dikurangi. Rambut/lengan tetap
-   dijaga, makin tinggi kerapihan makin rapat tepinya. */
+/* Mask orang jadi alpha. Dilebarkan 2px biar rambut
+   dan lengan tidak kemakan, lalu dihaluskan pelan.
+   Makin tinggi kerapihan, makin rapat tepinya. */
 function pakaiMaskOrang(data, mask, w, h, rapi) {
   const total = w * h;
-  const subjek = new Uint8Array(total);
-  for (let p = 0; p < total; p++) subjek[p] = mask[p] > 128 ? 1 : 0;
+  /* Hasil dilate+blur disimpan, jadi geser slider
+     tidak mengulang proses beratnya. */
+  let halus;
+  if (
+    bgHalusCache &&
+    bgHalusCache.mask === mask &&
+    bgHalusCache.w === w &&
+    bgHalusCache.h === h
+  ) {
+    halus = bgHalusCache.halus;
+  } else {
+    /* Lebarkan mask 2px (dilate). */
+    const lebarH = new Float32Array(total);
+    const lebar = new Float32Array(total);
+    for (let y = 0; y < h; y++) {
+      const baris = y * w;
+      for (let x = 0; x < w; x++) {
+        const kiri = Math.max(0, x - 2);
+        const kanan = Math.min(w - 1, x + 2);
+        let m = mask[baris + kiri];
+        for (let xx = kiri + 1; xx <= kanan; xx++) {
+          if (mask[baris + xx] > m) m = mask[baris + xx];
+        }
+        lebarH[baris + x] = m;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const atas = Math.max(0, y - 2);
+      const bawahY = Math.min(h - 1, y + 2);
+      for (let x = 0; x < w; x++) {
+        let m = lebarH[atas * w + x];
+        for (let yy = atas + 1; yy <= bawahY; yy++) {
+          if (lebarH[yy * w + x] > m) m = lebarH[yy * w + x];
+        }
+        lebar[y * w + x] = m;
+      }
+    }
 
-  /* Komponen subjek yang nyambung satu sama lain. */
-  const label = new Int32Array(total).fill(-1);
-  const ukuran = [];
-  const antre = new Int32Array(total);
-  for (let awal = 0; awal < total; awal++) {
-    if (!subjek[awal] || label[awal] >= 0) continue;
-    const id = ukuran.length;
-    let kepala = 0;
-    let ekor = 0;
-    let n = 0;
-    antre[ekor++] = awal;
-    label[awal] = id;
-    while (kepala < ekor) {
-      const p = antre[kepala++];
-      n++;
-      const x = p % w;
-      const tetangga = [
-        x > 0 ? p - 1 : -1,
-        x < w - 1 ? p + 1 : -1,
-        p >= w ? p - w : -1,
-        p < total - w ? p + w : -1,
-      ];
-      for (const q of tetangga) {
-        if (q >= 0 && subjek[q] && label[q] < 0) {
-          label[q] = id;
-          antre[ekor++] = q;
+    /* Buang bintik alpha sangat kecil yang jauh dari subjek.
+     Komponen besar dan yang nempel/dekat subjek tidak disentuh,
+     jadi rambut, lengan, dan foto beberapa orang tetap aman. */
+    const label = new Int32Array(total).fill(-1);
+    const komponen = [];
+    const antre = new Int32Array(total);
+    for (let awal = 0; awal < total; awal++) {
+      if (label[awal] !== -1 || lebar[awal] <= 128) continue;
+      const id = komponen.length;
+      let kepala = 0;
+      let ekor = 0;
+      let jumlah = 0;
+      let minX = w;
+      let maxX = 0;
+      let minY = h;
+      let maxY = 0;
+      antre[ekor++] = awal;
+      label[awal] = id;
+      while (kepala < ekor) {
+        const p = antre[kepala++];
+        const x = p % w;
+        const y = (p / w) | 0;
+        jumlah++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (x > 0 && label[p - 1] === -1 && lebar[p - 1] > 128) {
+          label[p - 1] = id;
+          antre[ekor++] = p - 1;
+        }
+        if (x < w - 1 && label[p + 1] === -1 && lebar[p + 1] > 128) {
+          label[p + 1] = id;
+          antre[ekor++] = p + 1;
+        }
+        if (y > 0 && label[p - w] === -1 && lebar[p - w] > 128) {
+          label[p - w] = id;
+          antre[ekor++] = p - w;
+        }
+        if (y < h - 1 && label[p + w] === -1 && lebar[p + w] > 128) {
+          label[p + w] = id;
+          antre[ekor++] = p + w;
+        }
+      }
+      komponen.push({ jumlah, minX, maxX, minY, maxY });
+    }
+    const batasBintik = Math.max(8, total * 0.0002);
+    const besar = komponen.filter((k) => k.jumlah >= batasBintik);
+    if (besar.length) {
+      const buang = new Set();
+      komponen.forEach((k, id) => {
+        if (k.jumlah >= batasBintik) return;
+        let jarak = Infinity;
+        for (const b of besar) {
+          const dx = Math.max(b.minX - k.maxX, k.minX - b.maxX, 0);
+          const dy = Math.max(b.minY - k.maxY, k.minY - b.maxY, 0);
+          jarak = Math.min(jarak, Math.hypot(dx, dy));
+        }
+        if (jarak > 8) buang.add(id);
+      });
+      if (buang.size) {
+        for (let p = 0; p < total; p++) {
+          if (buang.has(label[p])) lebar[p] = 0;
         }
       }
     }
-    ukuran.push(n);
-  }
-  const terbesar = Math.max(...ukuran, 0);
-  /* Orang beneran ukurannya besar, sisa background yang
-     nyangkut bentuknya pulau kecil. Yang kecil dibuang,
-     yang besar (mis. foto kolase beberapa orang) disimpan. */
-  const batasPulau = Math.max(total * 0.0015, terbesar * 0.03);
-  const bersih = new Float32Array(total);
-  for (let p = 0; p < total; p++) {
-    if (subjek[p] && ukuran[label[p]] >= batasPulau) bersih[p] = mask[p];
-  }
 
-  /* Lubang kecil yang dikelilingi orang (sisa background
-     di dekat rambut/bahu) ditutup. Background yang
-     nyambung ke tepi foto tidak disentuh. */
-  const bgLabel = new Int32Array(total).fill(-1);
-  const bgUkuran = [];
-  const bgNempelTepi = [];
-  for (let awal = 0; awal < total; awal++) {
-    if (bersih[awal] > 128 || bgLabel[awal] >= 0) continue;
-    const id = bgUkuran.length;
-    let kepala = 0;
-    let ekor = 0;
-    let n = 0;
-    let nempel = false;
-    antre[ekor++] = awal;
-    bgLabel[awal] = id;
-    while (kepala < ekor) {
-      const p = antre[kepala++];
-      n++;
-      const x = p % w;
-      const y = (p / w) | 0;
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) nempel = true;
-      const tetangga = [
-        x > 0 ? p - 1 : -1,
-        x < w - 1 ? p + 1 : -1,
-        p >= w ? p - w : -1,
-        p < total - w ? p + w : -1,
-      ];
-      for (const q of tetangga) {
-        if (q >= 0 && bersih[q] <= 128 && bgLabel[q] < 0) {
-          bgLabel[q] = id;
-          antre[ekor++] = q;
-        }
-      }
-    }
-    bgUkuran.push(n);
-    bgNempelTepi.push(nempel);
-  }
-  for (let p = 0; p < total; p++) {
-    const id = bgLabel[p];
-    if (id >= 0 && !bgNempelTepi[id] && bgUkuran[id] < total * 0.01)
-      bersih[p] = 255;
-  }
-
-  /* Lebarkan dikit di kerapihan rendah biar rambut aman,
-     kikis 1px di kerapihan tinggi biar fringe hilang. */
-  function morfologi(sumber, radius, ambilBesar) {
-    if (radius <= 0) return sumber;
-    const mendatar = new Float32Array(total);
-    const hasil = new Float32Array(total);
+    /* Blur gaussian kecil (kernel 1-2-1, dua arah) biar
+     tangga piksel di tepi mask jadi transisi halus. */
+    const blurH = new Float32Array(total);
+    halus = new Float32Array(total);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        let m = ambilBesar ? 0 : 255;
-        for (let dx = -radius; dx <= radius; dx++) {
-          const xx = Math.min(w - 1, Math.max(0, x + dx));
-          const v = sumber[y * w + xx];
-          m = ambilBesar ? Math.max(m, v) : Math.min(m, v);
-        }
-        mendatar[y * w + x] = m;
+        const kiri = lebar[y * w + Math.max(0, x - 1)];
+        const tengah = lebar[y * w + x];
+        const kanan = lebar[y * w + Math.min(w - 1, x + 1)];
+        blurH[y * w + x] = (kiri + tengah * 2 + kanan) / 4;
       }
     }
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        let m = ambilBesar ? 0 : 255;
-        for (let dy = -radius; dy <= radius; dy++) {
-          const yy = Math.min(h - 1, Math.max(0, y + dy));
-          const v = mendatar[yy * w + x];
-          m = ambilBesar ? Math.max(m, v) : Math.min(m, v);
-        }
-        hasil[y * w + x] = m;
+        const atas = blurH[Math.max(0, y - 1) * w + x];
+        const tengah = blurH[y * w + x];
+        const bawahPx = blurH[Math.min(h - 1, y + 1) * w + x];
+        halus[y * w + x] = (atas + tengah * 2 + bawahPx) / 4;
       }
     }
-    return hasil;
-  }
-  let olahan = bersih;
-  if (rapi >= 80) olahan = morfologi(olahan, 1, false);
-  else if (rapi < 45) olahan = morfologi(olahan, 2, true);
-  else if (rapi < 65) olahan = morfologi(olahan, 1, true);
 
-  /* Blur mask yang lebih lebar biar tepi tidak bergerigi. */
-  const radiusBlur = 3;
-  const blurH = new Float32Array(total);
-  const halus = new Float32Array(total);
-  for (let y = 0; y < h; y++) {
-    let jumlah = 0;
-    for (let x = -radiusBlur; x <= radiusBlur; x++)
-      jumlah += olahan[y * w + Math.min(w - 1, Math.max(0, x))];
-    for (let x = 0; x < w; x++) {
-      blurH[y * w + x] = jumlah / (radiusBlur * 2 + 1);
-      const keluar = Math.max(0, x - radiusBlur);
-      const masuk = Math.min(w - 1, x + radiusBlur + 1);
-      jumlah += olahan[y * w + masuk] - olahan[y * w + keluar];
-    }
+    bgHalusCache = { mask, w, h, halus };
   }
-  for (let x = 0; x < w; x++) {
-    let jumlah = 0;
-    for (let y = -radiusBlur; y <= radiusBlur; y++)
-      jumlah += blurH[Math.min(h - 1, Math.max(0, y)) * w + x];
-    for (let y = 0; y < h; y++) {
-      halus[y * w + x] = jumlah / (radiusBlur * 2 + 1);
-      const keluar = Math.max(0, y - radiusBlur);
-      const masuk = Math.min(h - 1, y + radiusBlur + 1);
-      jumlah += blurH[masuk * w + x] - blurH[keluar * w + x];
-    }
-  }
-
-  const bawah = 40 + rapi * 0.8;
-  const rentang = Math.max(14, 60 - rapi * 0.4);
+  const bawah = 30 + rapi * 0.9;
+  const rentang = Math.max(20, 90 - rapi * 0.6);
+  const gamma = 1.08 + rapi * 0.002;
   for (let p = 0; p < total; p++) {
     let a = (halus[p] - bawah) / rentang;
-    a = Math.min(1, Math.max(0, a));
+    if (a <= 0) {
+      data[p * 4 + 3] = 0;
+      continue;
+    }
+    if (a >= 1) continue;
     a = a * a * (3 - 2 * a);
-    /* Despill: piksel tepi setengah transparan warnanya
-       ditarik ke abu-abu biar sisa warna background
-       tidak jadi halo berwarna. */
-    if (a > 0.03 && a < 0.97) {
+    /* Gamma ringan: fringe setengah transparan dirapatkan,
+       bagian subjek yang opak tetap penuh. */
+    a = Math.pow(a, gamma);
+    if (a > 0 && a < 0.95) {
+      /* Despill ringan khusus piksel tepi: warna ditarik
+         sedikit ke abu-abu biar halo background berkurang. */
       const i = p * 4;
-      const abu = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      const tarik = (1 - a) * 0.55;
-      data[i] += (abu - data[i]) * tarik;
-      data[i + 1] += (abu - data[i + 1]) * tarik;
-      data[i + 2] += (abu - data[i + 2]) * tarik;
+      const abu = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      const campur = (1 - a) * 0.35;
+      data[i] += (abu - data[i]) * campur;
+      data[i + 1] += (abu - data[i + 1]) * campur;
+      data[i + 2] += (abu - data[i + 2]) * campur;
     }
     data[p * 4 + 3] = Math.round(a * data[p * 4 + 3]);
   }
@@ -1360,10 +1347,17 @@ const bgTool = imageTool("bg", async ({ img }) => {
   info.textContent = "Memproses...";
   try {
     if (!bgMaskCache || bgMaskCache.img !== img) {
+      /* Input model diperbesar 1,5-2x (maks 1536px) biar
+         mask-nya lebih halus, lalu mask dipetakan balik
+         ke ukuran foto di ambilMaskOrang. */
+      const skalaModel = Math.min(2, 1536 / Math.max(w, h));
       const sumber = document.createElement("canvas");
-      sumber.width = w;
-      sumber.height = h;
-      sumber.getContext("2d").drawImage(cv, 0, 0);
+      sumber.width = Math.max(w, Math.round(w * skalaModel));
+      sumber.height = Math.max(h, Math.round(h * skalaModel));
+      const sctx = sumber.getContext("2d");
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = "high";
+      sctx.drawImage(cv, 0, 0, sumber.width, sumber.height);
       const mask = await ambilMaskOrang(sumber, w, h);
       bgMaskCache = { img, mask, w, h };
       if (proses !== bgProses) return;

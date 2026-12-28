@@ -376,6 +376,41 @@ canvas.preview {
   position: absolute;
   left: 0;
   top: 0;
+  max-width: none;
+}
+.ba {
+  touch-action: none;
+  cursor: ew-resize;
+  user-select: none;
+}
+.ba-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 3px;
+  margin-left: -1.5px;
+  background: #fff;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
+  z-index: 3;
+  pointer-events: none;
+}
+.ba-line span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #fff;
+  color: #12312d;
+  font-size: 17px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 .ba .tag {
   position: absolute;

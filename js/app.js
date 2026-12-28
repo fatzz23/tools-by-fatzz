@@ -751,8 +751,8 @@ const hdTool = imageTool("hd", ({ img }) => {
 
   /* Tajam tapi smooth: unsharp radius besar, tanpa kernel
      kasar yang bikin halo. Warna naik dikit aja. */
-  unsharpMask(after, 0.5 + power * 1.6, 3);
-  boostColor(after, 1 + power * 0.06, 1 + power * 0.08);
+  unsharpMask(after, 0.6 + power * 1.9, 3);
+  boostColor(after, 1 + power * 0.08, 1 + power * 0.1);
 
   before.getContext("2d").drawImage(img, 0, 0, w, h);
   $("ba-hd").style.display = "block";
@@ -772,13 +772,40 @@ function updateBA() {
   const wrap = $("ba-hd"),
     before = $("ba-hd-before"),
     pct = +$("hd-slider").value;
+  /* Satu gambar: sesudah full, sebelum cuma kelihatan di kiri
+     garis pembatas. Canvas sebelum selebar container penuh,
+     dipotong oleh lebar div .before. */
   before.style.width = pct + "%";
+  $("ba-hd-line").style.left = pct + "%";
   const bc = $("cv-hd-before");
   bc.style.width = wrap.clientWidth + "px";
-  bc.style.height = "auto";
+  bc.style.height = wrap.clientHeight + "px";
 }
 $("hd-slider").addEventListener("input", updateBA);
 window.addEventListener("resize", updateBA);
+/* Garisnya juga bisa diseret langsung di gambar. */
+let baDrag = false;
+function baMove(e) {
+  const wrap = $("ba-hd"),
+    r = wrap.getBoundingClientRect();
+  if (!r.width) return;
+  const pct = Math.min(
+    100,
+    Math.max(0, ((e.clientX - r.left) / r.width) * 100),
+  );
+  $("hd-slider").value = pct;
+  updateBA();
+}
+$("ba-hd").addEventListener("pointerdown", (e) => {
+  baDrag = true;
+  $("ba-hd").setPointerCapture(e.pointerId);
+  baMove(e);
+});
+$("ba-hd").addEventListener("pointermove", (e) => {
+  if (baDrag) baMove(e);
+});
+$("ba-hd").addEventListener("pointerup", () => (baDrag = false));
+$("ba-hd").addEventListener("pointercancel", () => (baDrag = false));
 let hdTimer;
 $("hd-power").addEventListener("input", () => {
   $("hd-power-val").textContent = $("hd-power").value;

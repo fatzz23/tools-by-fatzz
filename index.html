@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c1714" />
     <title>
       Tools by fatzz — IQC Generator, HD-in Foto, Hapus Background, dan Tools Gratis
       Lainnya
@@ -21,7 +22,7 @@
     <meta property="og:url" content="https://tools-byfatzz.vercel.app/" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2312312d'/%3E%3Ctext x='50' y='68' font-size='56' font-family='Arial' font-weight='bold' fill='%23f2c14e' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2312312d'/%3E%3Ctext x='50' y='68' font-size='56' font-family='Arial' font-weight='bold' fill='%23f2c14e' text-anchor='middle'%3Ef%3C/text%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="css/style.css" />
   </head>
@@ -29,7 +30,7 @@
     <header>
       <div class="wrap">
         <div class="logo">
-          <div class="logo-mark">A</div>
+          <div class="logo-mark">f</div>
           <h1>Tools by fatzz</h1>
         </div>
         <p class="tagline">
@@ -213,7 +214,7 @@
               <rect x="13" y="3" width="8" height="8" />
               <rect x="3" y="13" width="8" height="8" />
               <rect x="13" y="13" width="8" height="8" /></svg></span
-          ><b>Kolase Foto</b><span>Gabung 2-4 foto</span></button
+          ><b>Kolase Foto</b><span>Gabung 2-8 foto</span></button
         ><button class="tool-card" data-tool="palet">
           <span class="ic"
             ><svg
@@ -248,44 +249,37 @@
       </div>
       <section class="panel" id="panel-iqc">
         <h2>IQC Generator</h2>
-        <p class="sub">Quote chat ala WA iPhone</p>
+        <p class="sub">Quote chat ala WA iPhone, gaya tekan-lama</p>
         <div class="cols">
           <div>
-            <label>Mode</label>
-            <div class="seg" id="iqc-mode">
-              <button data-v="personal" class="active">Personal</button
-              ><button data-v="grup">Grup</button>
-            </div>
-            <label>Nama kontak / grup</label
-            ><input type="text" id="iqc-name" value="fatzz" maxlength="40" />
-            <label>Status</label
-            ><input type="text" id="iqc-status" value="online" maxlength="60" />
-            <div id="iqc-grup-row" style="display: none">
-              <label>Jumlah peserta grup</label
-              ><input type="number" id="iqc-members" value="128" min="2" max="100000" />
-            </div>
-            <label>Pesan quote utama</label
+            <label>Teks Pesan</label
             ><textarea id="iqc-quote">pelan-pelan, satu-satu jadi.</textarea>
-            <label>Pesan balasan (opsional, dari kamu)</label
-            ><textarea id="iqc-reply" placeholder="Kosongin kalau nggak mau"></textarea>
+            <label>Nama pengirim (opsional)</label
+            ><input
+              type="text"
+              id="iqc-name"
+              value="@fatzz"
+              maxlength="40"
+              placeholder="@username"
+            />
             <div class="row">
               <div>
-                <label>Jam</label
-                ><input type="text" id="iqc-time" value="21.47" maxlength="5" />
+                <label>Jam (contoh: 21:47)</label
+                ><input type="text" id="iqc-time" value="21:47" maxlength="5" />
               </div>
               <div>
-                <label>Baterai %</label
+                <label>Baterai (%)</label
                 ><input type="number" id="iqc-batt" value="87" min="1" max="100" />
               </div>
               <div>
-                <label>Operator</label
+                <label>Merek Kartu</label
                 ><input type="text" id="iqc-op" value="Telkomsel" maxlength="16" />
               </div>
             </div>
             <label>Tema</label>
             <div class="seg" id="iqc-theme">
-              <button data-v="light" class="active">Terang</button
-              ><button data-v="dark">Gelap</button>
+              <button data-v="light">Terang</button
+              ><button data-v="dark" class="active">Gelap</button>
             </div>
             <label>Background</label>
             <div class="seg" id="iqc-bgtype">
@@ -308,13 +302,6 @@
                   >Klik buat pilih gambar background</span
                 ></label
               >
-            </div>
-            <label>Reaksi emoji</label>
-            <div class="seg" id="iqc-react">
-              <button data-v="❤️" class="active">❤️</button><button data-v="😂">😂</button
-              ><button data-v="😮">😮</button><button data-v="😢">😢</button
-              ><button data-v="👍">👍</button><button data-v="🔥">🔥</button
-              ><button data-v="">Tanpa reaksi</button>
             </div>
             <button class="btn" id="dl-iqc">Download PNG</button>
             <p class="info">Hasil export resolusi tinggi 1170 x 2532, siap buat story.</p>
@@ -615,21 +602,21 @@
       </section>
       <section class="panel" id="panel-kolase">
         <h2>Kolase Foto</h2>
-        <p class="sub">Gabung 2-4 foto</p>
+        <p class="sub">Gabung 2-8 foto</p>
         <div class="cols">
           <div>
             <label class="drop" id="drop-kolase"
               ><input type="file" id="file-kolase" accept="image/*" multiple /><span
-                >Klik buat pilih 2-4 foto sekaligus</span
+                >Klik buat pilih 2-8 foto sekaligus</span
               ></label
             >
             <label>Susunan</label>
             <div class="seg" id="kolase-layout">
-              <button data-v="grid" class="active">Grid 2x2</button
+              <button data-v="grid" class="active">Grid otomatis</button
               ><button data-v="h">Menyamping</button><button data-v="v">Menurun</button>
             </div>
             <p class="info" id="info-kolase"></p>
-            <button class="btn" id="dl-kolase" disabled>Download hasil</button>
+            <button class="btn" id="dl-kolase" disabled>Download PNG</button>
           </div>
           <div><canvas id="cv-kolase" class="preview"></canvas></div>
         </div>

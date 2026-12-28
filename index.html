@@ -357,6 +357,8 @@
               Foto diperbesar 2x lalu dipertajam. Ini bukan AI, jadi hasil
               paling kerasa di foto yang agak buram, bukan yang rusak parah.
             </p>
+            <label>Kekuatan HD: <span id="hd-power-val">70</span></label
+            ><input type="range" id="hd-power" min="1" max="100" value="70" />
             <button class="btn" id="dl-hd" disabled>Download hasil</button>
           </div>
           <div>
@@ -406,7 +408,13 @@
               ></label
             ><label>Kualitas: <span id="kompres-q-val">75</span>%</label
             ><input type="range" id="kompres-q" min="10" max="100" value="75" />
-            <label>Format</label
+            <label>Ukuran foto</label
+            ><select id="kompres-scale">
+              <option value="100">Asli (100%)</option>
+              <option value="75">75%</option>
+              <option value="50">50% (jauh lebih kecil)</option>
+              <option value="25">25% (buat kirim cepat)</option></select
+            ><label>Format</label
             ><select id="kompres-fmt">
               <option value="image/jpeg">JPG</option>
               <option value="image/webp">WEBP</option>
@@ -485,6 +493,7 @@
               <button data-v="crop" class="active">Crop tengah</button
               ><button data-v="fit">Muat semua (ada pinggiran)</button>
             </div>
+            <p class="info" id="info-resize"></p>
             <button class="btn" id="dl-resize" disabled>Download hasil</button>
           </div>
           <div><canvas id="cv-resize" class="preview"></canvas></div>
@@ -561,7 +570,7 @@
               max="300"
               value="100"
             />
-            <p class="info">
+            <p class="info" id="info-crop">
               Crop dari tengah foto. Naikin zoom buat motong lebih dekat.
             </p>
             <button class="btn" id="dl-crop" disabled>Download hasil</button>

@@ -102,6 +102,51 @@ function drawCover(ctx, img, x, y, w, h) {
     dh = img.naturalHeight * s;
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
 }
+/* Gambar dengan resampling halus: downscale besar dilakukan
+   bertahap (setengah-setengah) biar nggak aliasing/kasar. */
+function smoothCtx(ctx) {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+}
+function drawScaled(ctx, src, sx, sy, sw, sh, dx, dy, dw, dh) {
+  smoothCtx(ctx);
+  let cur = src,
+    cx = sx,
+    cy = sy,
+    cw = sw,
+    ch = sh;
+  while (cw > dw * 2 && ch > dh * 2) {
+    const nw = Math.max(dw, Math.round(cw / 2)),
+      nh = Math.max(dh, Math.round(ch / 2));
+    const tmp = makeCanvas(nw, nh),
+      tctx = tmp.getContext("2d");
+    smoothCtx(tctx);
+    tctx.drawImage(cur, cx, cy, cw, ch, 0, 0, nw, nh);
+    cur = tmp;
+    cx = 0;
+    cy = 0;
+    cw = nw;
+    ch = nh;
+  }
+  ctx.drawImage(cur, cx, cy, cw, ch, dx, dy, dw, dh);
+}
+/* Cover (crop tengah) dengan resampling halus. */
+function drawCoverSmooth(ctx, img, x, y, w, h) {
+  const iw = img.naturalWidth,
+    ih = img.naturalHeight;
+  const s = Math.max(w / iw, h / ih);
+  const sw = w / s,
+    sh = h / s;
+  drawScaled(ctx, img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, x, y, w, h);
+}
+/* Ukuran canvas dibatasi sisi terpanjangnya, rasio tetap. */
+function cappedSize(img, max) {
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  return [
+    Math.max(1, Math.round(img.naturalWidth * s)),
+    Math.max(1, Math.round(img.naturalHeight * s)),
+  ];
+}
 function downloadCanvas(canvas, name, type, quality) {
   canvas.toBlob(
     (blob) => {
@@ -607,7 +652,60 @@ $("dl-iqc").addEventListener("click", () => {
 refreshIQC();
 
 /* ================= 2. HD-in foto ================= */
+/* Unsharp mask: hasil = asli + amount * (asli - versi blur).
+   Jauh lebih kerasa daripada sharpen kernel kecil. */
+function unsharpMask(canvas, amount, radius) {
+  const ctx = canvas.getContext("2d"),
+    w = canvas.width,
+    h = canvas.height;
+  if (w < 3 || h < 3 || amount <= 0) return;
+  const blurCv = makeCanvas(w, h),
+    bctx = blurCv.getContext("2d");
+  bctx.filter = "blur(" + radius + "px)";
+  bctx.drawImage(canvas, 0, 0);
+  bctx.filter = "none";
+  const src = ctx.getImageData(0, 0, w, h),
+    blur = bctx.getImageData(0, 0, w, h),
+    d = src.data,
+    b = blur.data;
+  for (let i = 0; i < d.length; i += 4) {
+    for (let ch = 0; ch < 3; ch++) {
+      /* Falloff halus: beda kecil (noise/kulit) nyaris nggak
+         disentuh, beda besar (tepi) dipertajam penuh tapi
+         dibatasi biar nggak muncul halo kasar. */
+      const diff = d[i + ch] - b[i + ch];
+      const ad = Math.abs(diff);
+      const gate = ad / (ad + 6);
+      const capped = Math.sign(diff) * Math.min(ad, 42);
+      const v = d[i + ch] + amount * gate * capped;
+      d[i + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  }
+  ctx.putImageData(src, 0, 0);
+}
+/* Naikin kontras + saturasi dikit biar foto kelihatan lebih "hidup". */
+function boostColor(canvas, contrast, saturation) {
+  const ctx = canvas.getContext("2d"),
+    w = canvas.width,
+    h = canvas.height;
+  const imgData = ctx.getImageData(0, 0, w, h),
+    d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i],
+      g = d[i + 1],
+      bl = d[i + 2];
+    const gray = 0.299 * r + 0.587 * g + 0.114 * bl;
+    r = gray + (r - gray) * saturation;
+    g = gray + (g - gray) * saturation;
+    bl = gray + (bl - gray) * saturation;
+    d[i] = Math.min(255, Math.max(0, (r - 128) * contrast + 128));
+    d[i + 1] = Math.min(255, Math.max(0, (g - 128) * contrast + 128));
+    d[i + 2] = Math.min(255, Math.max(0, (bl - 128) * contrast + 128));
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
 const hdTool = imageTool("hd", ({ img }) => {
+  const power = +$("hd-power").value / 100; /* 0.01 - 1 */
   const scale = Math.min(
     2,
     4000 / Math.max(img.naturalWidth, img.naturalHeight),
@@ -620,11 +718,42 @@ const hdTool = imageTool("hd", ({ img }) => {
   after.height = h;
   before.width = w;
   before.height = h;
+
+  /* Upscale bertahap 1.5x lalu 2x, hasilnya lebih halus
+     daripada sekali lompat langsung 2x. */
+  let step = makeCanvas(img.naturalWidth, img.naturalHeight);
+  step.getContext("2d").drawImage(img, 0, 0);
+  const stages = scale > 1.5 ? [1.5, scale] : [scale];
+  stages.forEach((s) => {
+    const sw = Math.round(img.naturalWidth * s),
+      sh = Math.round(img.naturalHeight * s);
+    const next = makeCanvas(sw, sh),
+      nctx = next.getContext("2d");
+    nctx.imageSmoothingEnabled = true;
+    nctx.imageSmoothingQuality = "high";
+    nctx.drawImage(step, 0, 0, sw, sh);
+    step = next;
+  });
+
   const actx = after.getContext("2d");
-  actx.imageSmoothingEnabled = true;
-  actx.imageSmoothingQuality = "high";
-  actx.drawImage(img, 0, 0, w, h);
-  sharpen(after, 0.55);
+  actx.drawImage(step, 0, 0, w, h);
+
+  /* Denoise ringan: campur versi blur tipis biar noise JPEG
+     nggak ikut dipertajam. */
+  const soft = makeCanvas(w, h),
+    sctx = soft.getContext("2d");
+  sctx.filter = "blur(1.2px)";
+  sctx.drawImage(after, 0, 0);
+  sctx.filter = "none";
+  actx.globalAlpha = 0.38;
+  actx.drawImage(soft, 0, 0);
+  actx.globalAlpha = 1;
+
+  /* Tajam tapi smooth: unsharp radius besar, tanpa kernel
+     kasar yang bikin halo. Warna naik dikit aja. */
+  unsharpMask(after, 0.5 + power * 1.6, 3);
+  boostColor(after, 1 + power * 0.06, 1 + power * 0.08);
+
   before.getContext("2d").drawImage(img, 0, 0, w, h);
   $("ba-hd").style.display = "block";
   $("info-hd").textContent =
@@ -636,7 +765,7 @@ const hdTool = imageTool("hd", ({ img }) => {
     w +
     "x" +
     h +
-    ". Geser slider buat bandingin sebelum/sesudah.";
+    ". Naikin Kekuatan HD kalau kurang kerasa, geser slider bawah buat bandingin.";
   updateBA();
 });
 function updateBA() {
@@ -650,37 +779,42 @@ function updateBA() {
 }
 $("hd-slider").addEventListener("input", updateBA);
 window.addEventListener("resize", updateBA);
+let hdTimer;
+$("hd-power").addEventListener("input", () => {
+  $("hd-power-val").textContent = $("hd-power").value;
+  clearTimeout(hdTimer);
+  hdTimer = setTimeout(() => hdTool.redraw(), 120);
+});
 $("dl-hd").addEventListener("click", () =>
   downloadCanvas($("cv-hd-after"), "hd-fatzz.png"),
 );
 
 /* ================= 3. Hapus background ================= */
 const bgTool = imageTool("bg", ({ img }) => {
-  const max = 1600,
-    scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * scale),
-    h = Math.round(img.naturalHeight * scale);
+  const [w, h] = cappedSize(img, 1600);
   const cv = $("cv-bg");
   cv.width = w;
   cv.height = h;
   const ctx = cv.getContext("2d");
-  ctx.drawImage(img, 0, 0, w, h);
+  drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h),
     d = data.data;
-  /* warna background: rata-rata 4 pojok */
+  /* Warna background: rata-rata 4 pojok. Koordinat di-clamp
+     biar nggak baca piksel di luar gambar. */
   let r = 0,
     g = 0,
     b = 0,
     n = 0;
+  const patch = Math.max(2, Math.round(Math.min(w, h) * 0.02));
   [
-    [2, 2],
-    [w - 3, 2],
-    [2, h - 3],
-    [w - 3, h - 3],
-  ].forEach(([x, y]) => {
-    for (let dy = 0; dy < 4; dy++)
-      for (let dx = 0; dx < 4; dx++) {
-        const i = ((y + dy) * w + (x + dx)) * 4;
+    [0, 0],
+    [w - patch, 0],
+    [0, h - patch],
+    [w - patch, h - patch],
+  ].forEach(([x0, y0]) => {
+    for (let dy = 0; dy < patch; dy++)
+      for (let dx = 0; dx < patch; dx++) {
+        const i = ((y0 + dy) * w + (x0 + dx)) * 4;
         r += d[i];
         g += d[i + 1];
         b += d[i + 2];
@@ -691,20 +825,55 @@ const bgTool = imageTool("bg", ({ img }) => {
   g /= n;
   b /= n;
   const tol = +$("bg-tol").value,
-    feather = 28;
-  for (let i = 0; i < d.length; i += 4) {
+    feather = 42;
+  const alpha = new Float32Array(w * h);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
     const dist = Math.sqrt(
       (d[i] - r) ** 2 + (d[i + 1] - g) ** 2 + (d[i + 2] - b) ** 2,
     );
-    if (dist < tol) d[i + 3] = 0;
-    else if (dist < tol + feather)
-      d[i + 3] = Math.round((255 * (dist - tol)) / feather);
+    let a;
+    if (dist <= tol) a = 0;
+    else if (dist >= tol + feather) a = 1;
+    else {
+      /* ramp halus (smoothstep) di zona transisi */
+      const t = (dist - tol) / feather;
+      a = t * t * (3 - 2 * t);
+    }
+    alpha[p] = a;
+    if (a > 0 && a < 1) {
+      /* Buang sisa warna background di tepi (despill) biar
+         nggak ada halo warna background nempel di objek. */
+      d[i] = Math.min(255, Math.max(0, (d[i] - r * (1 - a)) / a));
+      d[i + 1] = Math.min(255, Math.max(0, (d[i + 1] - g * (1 - a)) / a));
+      d[i + 2] = Math.min(255, Math.max(0, (d[i + 2] - b * (1 - a)) / a));
+    }
   }
+  /* Blur alpha 3x3 satu putaran: tepi jadi anti-aliased,
+     nggak bergerigi. */
+  const blurred = new Float32Array(alpha);
+  for (let y = 1; y < h - 1; y++)
+    for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x;
+      blurred[p] =
+        (alpha[p - w - 1] +
+          alpha[p - w] * 2 +
+          alpha[p - w + 1] +
+          alpha[p - 1] * 2 +
+          alpha[p] * 4 +
+          alpha[p + 1] * 2 +
+          alpha[p + w - 1] +
+          alpha[p + w] * 2 +
+          alpha[p + w + 1]) /
+        16;
+    }
+  for (let p = 0; p < w * h; p++) d[p * 4 + 3] = Math.round(blurred[p] * 255);
   ctx.putImageData(data, 0, 0);
 });
+let bgTimer;
 $("bg-tol").addEventListener("input", (e) => {
   $("bg-tol-val").textContent = e.target.value;
-  bgTool.redraw();
+  clearTimeout(bgTimer);
+  bgTimer = setTimeout(() => bgTool.redraw(), 80);
 });
 $("dl-bg").addEventListener("click", () =>
   downloadCanvas($("cv-bg"), "tanpa-background.png"),
@@ -712,31 +881,50 @@ $("dl-bg").addEventListener("click", () =>
 
 /* ================= 4. Kompres foto ================= */
 const kompresTool = imageTool("kompres", ({ img, file }) => {
+  const scale = +$("kompres-scale").value / 100;
+  const w = Math.max(1, Math.round(img.naturalWidth * scale)),
+    h = Math.max(1, Math.round(img.naturalHeight * scale));
   const cv = $("cv-kompres");
-  cv.width = img.naturalWidth;
-  cv.height = img.naturalHeight;
+  cv.width = w;
+  cv.height = h;
   const ctx = cv.getContext("2d");
   ctx.fillStyle = "#fff";
-  ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(img, 0, 0);
+  ctx.fillRect(0, 0, w, h);
+  drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
   updateKompresInfo(file);
 });
+let kompresTimer;
 function updateKompresInfo(file) {
   const cv = $("cv-kompres");
-  if (!cv.width) return;
-  cv.toBlob(
-    (blob) => {
-      if (blob)
+  if (!cv.width || !kompresTool.state.img) return;
+  clearTimeout(kompresTimer);
+  kompresTimer = setTimeout(() => {
+    cv.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const awal = file ? file.size : 0;
+        const hemat =
+          awal > 0
+            ? " (hemat " +
+              Math.max(0, Math.round((1 - blob.size / awal) * 100)) +
+              "%)"
+            : "";
         $("info-kompres").textContent =
           "Ukuran awal " +
-          fmtKB(file ? file.size : 0) +
+          fmtKB(awal) +
           " jadi sekitar " +
           fmtKB(blob.size) +
+          hemat +
+          ", dimensi " +
+          cv.width +
+          "x" +
+          cv.height +
           ".";
-    },
-    $("kompres-fmt").value,
-    +$("kompres-q").value / 100,
-  );
+      },
+      $("kompres-fmt").value,
+      +$("kompres-q").value / 100,
+    );
+  }, 150);
 }
 $("kompres-q").addEventListener("input", (e) => {
   $("kompres-q-val").textContent = e.target.value;
@@ -745,6 +933,7 @@ $("kompres-q").addEventListener("input", (e) => {
 $("kompres-fmt").addEventListener("change", () =>
   updateKompresInfo(kompresTool.state.file),
 );
+$("kompres-scale").addEventListener("change", () => kompresTool.redraw());
 $("dl-kompres").addEventListener("click", () => {
   const type = $("kompres-fmt").value;
   downloadCanvas(
@@ -766,14 +955,32 @@ const konverterTool = imageTool("konverter", ({ img }) => {
     ctx.fillRect(0, 0, cv.width, cv.height);
   }
   ctx.drawImage(img, 0, 0);
+  const fmt = extOf($("konverter-fmt").value).toUpperCase();
   $("info-konverter").textContent =
     "Ukuran foto " +
     img.naturalWidth +
     "x" +
     img.naturalHeight +
     ", diubah ke " +
-    extOf($("konverter-fmt").value).toUpperCase() +
-    ".";
+    fmt +
+    "…";
+  cv.toBlob(
+    (blob) => {
+      if (blob)
+        $("info-konverter").textContent =
+          "Ukuran foto " +
+          img.naturalWidth +
+          "x" +
+          img.naturalHeight +
+          ", diubah ke " +
+          fmt +
+          " sekitar " +
+          fmtKB(blob.size) +
+          ".";
+    },
+    $("konverter-fmt").value,
+    0.92,
+  );
 });
 $("konverter-fmt").addEventListener("change", () => konverterTool.redraw());
 $("dl-konverter").addEventListener("click", () => {
@@ -790,25 +997,55 @@ $("dl-konverter").addEventListener("click", () => {
 const resizeTool = imageTool("resize", ({ img }) => {
   let w, h;
   if ($("resize-preset").value === "custom") {
-    w = +$("resize-w").value || 1080;
-    h = +$("resize-h").value || 1080;
+    w = Math.min(8000, Math.max(16, +$("resize-w").value || 1080));
+    h = Math.min(8000, Math.max(16, +$("resize-h").value || 1080));
   } else [w, h] = $("resize-preset").value.split("x").map(Number);
   const cv = $("cv-resize");
   cv.width = w;
   cv.height = h;
   const ctx = cv.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, w, h);
   if (segValue("resize-mode") === "crop") {
-    drawCover(ctx, img, 0, 0, w, h);
+    drawCoverSmooth(ctx, img, 0, 0, w, h);
   } else {
+    /* Pinggiran blur: kecilkan dulu lalu perbesar + blur,
+       hasilnya jauh lebih smooth daripada blur langsung. */
+    const kecil = makeCanvas(96, Math.max(1, Math.round((96 * h) / w)));
+    drawCoverSmooth(
+      kecil.getContext("2d"),
+      img,
+      0,
+      0,
+      kecil.width,
+      kecil.height,
+    );
     ctx.save();
-    ctx.filter = "blur(30px) brightness(.85)";
-    drawCover(ctx, img, -40, -40, w + 80, h + 80);
+    ctx.filter = "blur(24px) brightness(.82) saturate(1.1)";
+    smoothCtx(ctx);
+    ctx.drawImage(kecil, -48, -48, w + 96, h + 96);
     ctx.restore();
     const s = Math.min(w / img.naturalWidth, h / img.naturalHeight);
-    const dw = img.naturalWidth * s,
-      dh = img.naturalHeight * s;
-    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    const dw = Math.round(img.naturalWidth * s),
+      dh = Math.round(img.naturalHeight * s);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.35)";
+    ctx.shadowBlur = 24;
+    drawScaled(
+      ctx,
+      img,
+      0,
+      0,
+      img.naturalWidth,
+      img.naturalHeight,
+      Math.round((w - dw) / 2),
+      Math.round((h - dh) / 2),
+      dw,
+      dh,
+    );
+    ctx.restore();
   }
+  $("info-resize").textContent = "Hasil " + w + "x" + h + " px.";
 });
 $("resize-preset").addEventListener("change", (e) => {
   $("resize-custom").style.display =
@@ -986,24 +1223,29 @@ renderFonts();
 
 /* ================= 8. Stiker WA ================= */
 const stikerTool = imageTool("stiker", ({ img }) => {
+  /* Render 2x (1024) lalu turunkan halus ke 512: border dan
+     sudut melengkung jadi anti-aliased, nggak bergerigi. */
+  const big = makeCanvas(1024, 1024),
+    bctx = big.getContext("2d");
+  const border = $("stiker-border").checked;
+  const pad = border ? 36 : 0;
+  bctx.save();
+  rr(bctx, pad, pad, 1024 - pad * 2, 1024 - pad * 2, border ? 84 : 0);
+  bctx.clip();
+  drawCoverSmooth(bctx, img, pad, pad, 1024 - pad * 2, 1024 - pad * 2);
+  bctx.restore();
+  if (border) {
+    bctx.strokeStyle = "#ffffff";
+    bctx.lineWidth = 36;
+    rr(bctx, 18, 18, 988, 988, 96);
+    bctx.stroke();
+  }
   const cv = $("cv-stiker");
   cv.width = 512;
   cv.height = 512;
   const ctx = cv.getContext("2d");
   ctx.clearRect(0, 0, 512, 512);
-  const border = $("stiker-border").checked;
-  const pad = border ? 18 : 0;
-  ctx.save();
-  rr(ctx, pad, pad, 512 - pad * 2, 512 - pad * 2, border ? 42 : 0);
-  ctx.clip();
-  drawCover(ctx, img, pad, pad, 512 - pad * 2, 512 - pad * 2);
-  ctx.restore();
-  if (border) {
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 18;
-    rr(ctx, 9, 9, 494, 494, 48);
-    ctx.stroke();
-  }
+  drawScaled(ctx, big, 0, 0, 1024, 1024, 0, 0, 512, 512);
 });
 $("stiker-border").addEventListener("change", () => stikerTool.redraw());
 $("dl-stiker").addEventListener("click", () => {
@@ -1039,9 +1281,23 @@ const cropTool = imageTool("crop", ({ img }) => {
   const sx = (img.naturalWidth - cw) / 2,
     sy = (img.naturalHeight - ch) / 2;
   const cv = $("cv-crop");
-  cv.width = Math.round(cw);
-  cv.height = Math.round(ch);
-  cv.getContext("2d").drawImage(img, sx, sy, cw, ch, 0, 0, cv.width, cv.height);
+  const outScale = Math.min(1, 2560 / Math.max(cw, ch));
+  cv.width = Math.max(1, Math.round(cw * outScale));
+  cv.height = Math.max(1, Math.round(ch * outScale));
+  drawScaled(
+    cv.getContext("2d"),
+    img,
+    sx,
+    sy,
+    cw,
+    ch,
+    0,
+    0,
+    cv.width,
+    cv.height,
+  );
+  $("info-crop").textContent =
+    "Hasil crop " + cv.width + "x" + cv.height + " px.";
 });
 setupSeg("crop-ratio", () => cropTool.redraw());
 $("crop-zoom").addEventListener("input", (e) => {
@@ -1055,30 +1311,40 @@ $("dl-crop").addEventListener("click", () =>
 /* ================= 10. Filter foto ================= */
 const filterTool = imageTool("filter", ({ img }) => {
   const kind = segValue("filter-kind");
+  const [w, h] = cappedSize(img, 2048);
   const cv = $("cv-filter");
-  cv.width = img.naturalWidth;
-  cv.height = img.naturalHeight;
+  cv.width = w;
+  cv.height = h;
   const ctx = cv.getContext("2d");
   const filters = {
     none: "none",
-    grayscale: "grayscale(1)",
-    sepia: "sepia(.85)",
-    vintage: "sepia(.45) contrast(1.08) brightness(1.05) saturate(.8)",
-    blur: "blur(6px)",
+    grayscale: "grayscale(1) contrast(1.05)",
+    sepia: "sepia(.9) contrast(1.03)",
+    vintage: "sepia(.5) contrast(1.12) brightness(1.06) saturate(.75)",
+    blur: "blur(" + Math.max(3, Math.round(w / 220)) + "px)",
     invert: "invert(1)",
   };
   if (kind === "pixelate") {
-    const px = Math.max(6, Math.round(img.naturalWidth / 90));
-    const small = makeCanvas(
-      Math.ceil(img.naturalWidth / px),
-      Math.ceil(img.naturalHeight / px),
+    const px = Math.max(8, Math.round(w / 72));
+    const small = makeCanvas(Math.ceil(w / px), Math.ceil(h / px));
+    drawScaled(
+      small.getContext("2d"),
+      img,
+      0,
+      0,
+      img.naturalWidth,
+      img.naturalHeight,
+      0,
+      0,
+      small.width,
+      small.height,
     );
-    small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
+    /* Pixelate memang sengaja kotak-kotak, tanpa smoothing. */
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(small, 0, 0, cv.width, cv.height);
+    ctx.drawImage(small, 0, 0, w, h);
   } else {
     ctx.filter = filters[kind] || "none";
-    ctx.drawImage(img, 0, 0);
+    drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
     ctx.filter = "none";
   }
 });
@@ -1089,9 +1355,10 @@ $("dl-filter").addEventListener("click", () =>
 
 /* ================= 11. Atur cahaya ================= */
 const cahayaTool = imageTool("cahaya", ({ img }) => {
+  const [w, h] = cappedSize(img, 2048);
   const cv = $("cv-cahaya");
-  cv.width = img.naturalWidth;
-  cv.height = img.naturalHeight;
+  cv.width = w;
+  cv.height = h;
   const ctx = cv.getContext("2d");
   ctx.filter =
     "brightness(" +
@@ -1101,11 +1368,17 @@ const cahayaTool = imageTool("cahaya", ({ img }) => {
     "%) saturate(" +
     $("cahaya-s").value +
     "%)";
-  ctx.drawImage(img, 0, 0);
+  drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
   ctx.filter = "none";
   const sh = +$("cahaya-sh").value;
-  if (sh > 0) sharpen(cv, sh / 140);
+  /* Ketajaman pakai unsharp mask halus, bukan kernel kasar. */
+  if (sh > 0) unsharpMask(cv, (sh / 100) * 1.4, 2);
 });
+let cahayaTimer;
+function cahayaRedraw() {
+  clearTimeout(cahayaTimer);
+  cahayaTimer = setTimeout(() => cahayaTool.redraw(), 60);
+}
 [
   ["cahaya-b", "cahaya-b-val"],
   ["cahaya-c", "cahaya-c-val"],
@@ -1114,7 +1387,7 @@ const cahayaTool = imageTool("cahaya", ({ img }) => {
 ].forEach(([id, val]) => {
   $(id).addEventListener("input", (e) => {
     $(val).textContent = e.target.value;
-    cahayaTool.redraw();
+    cahayaRedraw();
   });
 });
 $("cahaya-reset").addEventListener("click", () => {
@@ -1134,44 +1407,58 @@ $("dl-cahaya").addEventListener("click", () =>
 
 /* ================= 12. Tambah teks / watermark ================= */
 const teksTool = imageTool("teks", ({ img }) => {
+  const [w, h] = cappedSize(img, 2560);
   const cv = $("cv-teks");
-  cv.width = img.naturalWidth;
-  cv.height = img.naturalHeight;
+  cv.width = w;
+  cv.height = h;
   const ctx = cv.getContext("2d");
-  ctx.drawImage(img, 0, 0);
+  drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
   const text = $("teks-text").value;
   if (!text) return;
-  const fs = Math.max(14, (cv.width * +$("teks-size").value) / 100);
-  ctx.font =
-    "700 " +
-    fs +
-    "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  let fs = Math.max(14, (w * +$("teks-size").value) / 100);
+  const setFont = () => {
+    ctx.font =
+      "700 " +
+      fs +
+      "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+  };
+  setFont();
+  /* Teks panjang otomatis mengecil biar nggak keluar foto. */
+  while (ctx.measureText(text).width > w * 0.92 && fs > 12) {
+    fs *= 0.92;
+    setFont();
+  }
   ctx.globalAlpha = +$("teks-op").value / 100;
   ctx.fillStyle = $("teks-color").value;
   ctx.shadowColor = "rgba(0,0,0,.45)";
-  ctx.shadowBlur = fs * 0.18;
-  ctx.shadowOffsetY = fs * 0.05;
+  ctx.shadowBlur = fs * 0.16;
+  ctx.shadowOffsetY = fs * 0.04;
   const tw = ctx.measureText(text).width,
     pad = fs * 0.7,
     pos = $("teks-pos").value;
   let x, y;
   if (pos === "br") {
-    x = cv.width - tw - pad;
-    y = cv.height - pad;
+    x = w - tw - pad;
+    y = h - pad;
   } else if (pos === "bl") {
     x = pad;
-    y = cv.height - pad;
+    y = h - pad;
   } else if (pos === "tr") {
-    x = cv.width - tw - pad;
+    x = w - tw - pad;
     y = pad + fs;
   } else if (pos === "tl") {
     x = pad;
     y = pad + fs;
   } else {
-    x = (cv.width - tw) / 2;
-    y = cv.height / 2 + fs / 3;
+    x = (w - tw) / 2;
+    y = h / 2 + fs / 3;
   }
   ctx.textBaseline = "alphabetic";
+  /* Outline tipis gelap biar teks tetap kebaca di foto terang. */
+  ctx.lineWidth = Math.max(1, fs * 0.045);
+  ctx.strokeStyle = "rgba(0,0,0,.35)";
+  ctx.lineJoin = "round";
+  ctx.strokeText(text, x, y);
   ctx.fillText(text, x, y);
   ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
@@ -1248,10 +1535,9 @@ function renderKolase() {
       const cx = gap + c * (cellW + gap),
         cy = gap + r * (cellH + gap);
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(cx, cy, cellW, cellH);
+      rr(ctx, cx, cy, cellW, cellH, 16);
       ctx.clip();
-      drawCover(ctx, img, cx, cy, cellW, cellH);
+      drawCoverSmooth(ctx, img, cx, cy, cellW, cellH);
       ctx.restore();
     }
   });
@@ -1283,20 +1569,43 @@ $("dl-kolase").addEventListener("click", () =>
 /* ================= 14. Palet warna ================= */
 imageTool("palet", ({ img }) => {
   const cv = $("cv-palet");
-  const scale = Math.min(1, 480 / img.naturalWidth);
-  cv.width = Math.round(img.naturalWidth * scale);
-  cv.height = Math.round(img.naturalHeight * scale);
-  const ctx = cv.getContext("2d");
-  ctx.drawImage(img, 0, 0, cv.width, cv.height);
-  const small = makeCanvas(
-    80,
-    Math.max(1, Math.round((80 * img.naturalHeight) / img.naturalWidth)),
+  const [w, h] = cappedSize(img, 640);
+  cv.width = w;
+  cv.height = h;
+  drawScaled(
+    cv.getContext("2d"),
+    img,
+    0,
+    0,
+    img.naturalWidth,
+    img.naturalHeight,
+    0,
+    0,
+    w,
+    h,
   );
-  const sctx = small.getContext("2d");
-  sctx.drawImage(img, 0, 0, small.width, small.height);
-  const d = sctx.getImageData(0, 0, small.width, small.height).data;
+  const small = makeCanvas(
+    96,
+    Math.max(1, Math.round((96 * img.naturalHeight) / img.naturalWidth)),
+  );
+  drawScaled(
+    small.getContext("2d"),
+    img,
+    0,
+    0,
+    img.naturalWidth,
+    img.naturalHeight,
+    0,
+    0,
+    small.width,
+    small.height,
+  );
+  const d = small
+    .getContext("2d")
+    .getImageData(0, 0, small.width, small.height).data;
   const buckets = new Map();
   for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 200) continue; /* lewati piksel transparan */
     const r = d[i] & 0xf0,
       g = d[i + 1] & 0xf0,
       b = d[i + 2] & 0xf0;
@@ -1308,7 +1617,23 @@ imageTool("palet", ({ img }) => {
     cur.n++;
     buckets.set(key, cur);
   }
-  const top = [...buckets.values()].sort((a, b) => b.n - a.n).slice(0, 8);
+  /* Ambil 8 warna dominan yang saling beda, biar nggak
+     isinya 8 variasi warna yang nyaris sama. */
+  const sorted = [...buckets.values()].sort((a, b) => b.n - a.n);
+  const top = [];
+  for (const c of sorted) {
+    const r = c.r / c.n,
+      g = c.g / c.n,
+      b = c.b / c.n;
+    const mirip = top.some(
+      (t) =>
+        Math.sqrt(
+          (r - t.r / t.n) ** 2 + (g - t.g / t.n) ** 2 + (b - t.b / t.n) ** 2,
+        ) < 42,
+    );
+    if (!mirip) top.push(c);
+    if (top.length >= 8) break;
+  }
   const list = $("palet-list");
   list.innerHTML = "";
   top.forEach((c) => {

@@ -1225,6 +1225,10 @@ function deteksiPanelKolase(data, w, h) {
         }
         const awal = i;
         let jumlah = 0;
+        let minX = x;
+        let maxX = x;
+        let minY = y;
+        let maxY = y;
         while (i < panjang - minSisi && pecahan[i] >= 0.88) {
           jumlah += pecahan[i];
           i++;
@@ -1305,10 +1309,11 @@ function buatSumberModel(cv, x, y, w, h) {
 
 /* Sisa background kadang muncul sebagai pulau kecil yang
    terpisah dari orangnya. Buang cuma komponen yang ukurannya
-   di bawah 6% komponen terbesar di panel yang sama, jadi
-   orang kedua yang ukurannya wajar tetap aman. Komponen yang
-   nempel subjek, termasuk nempel diagonal, tidak disentuh. */
-function buangPulauKecil(nilai, w, h, panel) {
+   di bawah batas (6% standar, 10% di kerapihan tinggi)
+   komponen terbesar di panel yang sama, jadi orang kedua
+   yang ukurannya wajar tetap aman. Komponen yang nempel
+   subjek, termasuk nempel diagonal, tidak disentuh. */
+function buangPulauKecil(nilai, w, h, panel, batasPersen = 0.06) {
   const daerah = panel && panel.length ? panel : [{ x: 0, y: 0, w, h }];
   const label = new Int32Array(w * h).fill(-1);
   const antre = new Int32Array(w * h);
@@ -1324,6 +1329,10 @@ function buangPulauKecil(nilai, w, h, panel) {
         let kepala = 0;
         let ekor = 0;
         let jumlah = 0;
+        let minX = x;
+        let maxX = x;
+        let minY = y;
+        let maxY = y;
         antre[ekor++] = awal;
         label[awal] = id;
         while (kepala < ekor) {
@@ -1331,6 +1340,10 @@ function buangPulauKecil(nilai, w, h, panel) {
           const cx = px % w;
           const cy = (px / w) | 0;
           jumlah++;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
           for (let dy = -1; dy <= 1; dy++) {
             const ny = cy + dy;
             if (ny < rect.y || ny >= rect.y + rect.h) continue;
@@ -1345,16 +1358,32 @@ function buangPulauKecil(nilai, w, h, panel) {
             }
           }
         }
-        komponen.push({ id, jumlah });
+        komponen.push({ id, jumlah, minX, maxX, minY, maxY });
       }
     }
     if (komponen.length < 2) continue;
-    let terbesar = 0;
-    for (const k of komponen) if (k.jumlah > terbesar) terbesar = k.jumlah;
-    const batas = terbesar * 0.06;
-    const buang = new Set(
-      komponen.filter((k) => k.jumlah < batas).map((k) => k.id),
-    );
+    let utama = komponen[0];
+    for (const k of komponen) if (k.jumlah > utama.jumlah) utama = k;
+    const batas = utama.jumlah * batasPersen;
+    const buang = new Set();
+    for (const k of komponen) {
+      if (k === utama) continue;
+      if (k.jumlah < batas) {
+        buang.add(k.id);
+        continue;
+      }
+      /* Di kerapihan tinggi, potongan yang letaknya jauh
+         terpisah dari subjek utama (mis. segitiga sisa
+         background di atas kepala) ikut dibuang walau
+         ukurannya sedikit di atas batas, asal masih jauh
+         lebih kecil dari subjeknya. */
+      if (batasPersen >= 0.1 && k.jumlah < utama.jumlah * 0.15) {
+        const jarakX = Math.max(utama.minX - k.maxX, k.minX - utama.maxX, 0);
+        const jarakY = Math.max(utama.minY - k.maxY, k.minY - utama.maxY, 0);
+        if (Math.hypot(jarakX, jarakY) > Math.max(rect.w, rect.h) * 0.04)
+          buang.add(k.id);
+      }
+    }
     if (!buang.size) continue;
     for (let y = rect.y; y < rect.y + rect.h; y++) {
       for (let x = rect.x; x < rect.x + rect.w; x++) {
@@ -1446,6 +1475,15 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
      pulau background yang nempel subjek. Di bawah 70
      tidak dipakai, biar rambut tipis tetap aman. */
   const buka = rapi >= 70;
+  /* Radius opening ikut ukuran foto: di kerapihan 100
+     sekitar 3-4px untuk foto lebar, di 70 lebih kecil
+     biar rambut tetap aman. */
+  const radiusBuka = buka
+    ? Math.max(
+        2,
+        Math.min(4, Math.round((w / 1000) * (2 + ((rapi - 70) / 30) * 2))),
+      )
+    : 0;
   let halus;
   if (
     bgHalusCache &&
@@ -1454,23 +1492,30 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
     bgHalusCache.h === h &&
     bgHalusCache.radius === radius &&
     bgHalusCache.lebarkan === lebarkan &&
-    bgHalusCache.buka === buka
+    bgHalusCache.buka === radiusBuka
   ) {
     halus = bgHalusCache.halus;
   } else {
     let dasar = mask;
     if (buka) {
-      /* Opening: erode 2px lalu dilate 2px. Tonjolan dan
-         jembatan sempit putus, badan subjek balik seperti
-         semula, lalu pulau yang baru terpisah dibuang. */
-      dasar = geserMask(geserMask(mask, w, h, 2, false), w, h, 2, true);
-      buangPulauKecil(dasar, w, h, panel);
+      /* Opening: erode lalu dilate radius yang sama.
+         Tonjolan dan jembatan sempit putus, badan subjek
+         balik seperti semula, lalu pulau yang baru
+         terpisah dibuang dengan batas 10%. */
+      dasar = geserMask(
+        geserMask(mask, w, h, radiusBuka, false),
+        w,
+        h,
+        radiusBuka,
+        true,
+      );
+      buangPulauKecil(dasar, w, h, panel, 0.1);
     }
     const tahap = geserMask(dasar, w, h, radius, lebarkan);
 
     /* Cek lagi setelah mask dilebarkan/dikikis, per panel
        kalau fotonya kolase. */
-    buangPulauKecil(tahap, w, h, panel);
+    buangPulauKecil(tahap, w, h, panel, buka ? 0.1 : 0.06);
 
     /* Blur gaussian kecil biar tepi tidak bergerigi. */
     const blurH = new Float32Array(total);
@@ -1492,7 +1537,7 @@ function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
       }
     }
 
-    bgHalusCache = { mask, w, h, radius, lebarkan, buka, halus };
+    bgHalusCache = { mask, w, h, radius, lebarkan, buka: radiusBuka, halus };
   }
   /* Ambang ikut slider dengan rentang lebar, jadi
      beda 0 dan 100 kelihatan, bukan cuma 1 piksel. */

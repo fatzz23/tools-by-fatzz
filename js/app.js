@@ -1303,6 +1303,68 @@ function buatSumberModel(cv, x, y, w, h) {
   return sumber;
 }
 
+/* Sisa background kadang muncul sebagai pulau kecil yang
+   terpisah dari orangnya. Buang cuma komponen yang ukurannya
+   di bawah 3% komponen terbesar di panel yang sama, jadi
+   orang kedua yang ukurannya wajar tetap aman. Komponen yang
+   nempel subjek, termasuk nempel diagonal, tidak disentuh. */
+function buangPulauKecil(nilai, w, h, panel) {
+  const daerah = panel && panel.length ? panel : [{ x: 0, y: 0, w, h }];
+  const label = new Int32Array(w * h).fill(-1);
+  const antre = new Int32Array(w * h);
+  let idBerikut = 0;
+
+  for (const rect of daerah) {
+    const komponen = [];
+    for (let y = rect.y; y < rect.y + rect.h; y++) {
+      for (let x = rect.x; x < rect.x + rect.w; x++) {
+        const awal = y * w + x;
+        if (label[awal] !== -1 || nilai[awal] <= 128) continue;
+        const id = idBerikut++;
+        let kepala = 0;
+        let ekor = 0;
+        let jumlah = 0;
+        antre[ekor++] = awal;
+        label[awal] = id;
+        while (kepala < ekor) {
+          const px = antre[kepala++];
+          const cx = px % w;
+          const cy = (px / w) | 0;
+          jumlah++;
+          for (let dy = -1; dy <= 1; dy++) {
+            const ny = cy + dy;
+            if (ny < rect.y || ny >= rect.y + rect.h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              const nx = cx + dx;
+              if (nx < rect.x || nx >= rect.x + rect.w) continue;
+              const np = ny * w + nx;
+              if (label[np] === -1 && nilai[np] > 128) {
+                label[np] = id;
+                antre[ekor++] = np;
+              }
+            }
+          }
+        }
+        komponen.push({ id, jumlah });
+      }
+    }
+    if (komponen.length < 2) continue;
+    let terbesar = 0;
+    for (const k of komponen) if (k.jumlah > terbesar) terbesar = k.jumlah;
+    const batas = terbesar * 0.03;
+    const buang = new Set(
+      komponen.filter((k) => k.jumlah < batas).map((k) => k.id),
+    );
+    if (!buang.size) continue;
+    for (let y = rect.y; y < rect.y + rect.h; y++) {
+      for (let x = rect.x; x < rect.x + rect.w; x++) {
+        const px = y * w + x;
+        if (buang.has(label[px])) nilai[px] = 0;
+      }
+    }
+  }
+}
+
 async function ambilMaskFoto(cv, asli, w, h) {
   const panel = deteksiPanelKolase(asli.data, w, h);
   if (panel) {
@@ -1311,6 +1373,7 @@ async function ambilMaskFoto(cv, asli, w, h) {
       for (const rect of panel) {
         const sumber = buatSumberModel(cv, rect.x, rect.y, rect.w, rect.h);
         const maskPanel = await ambilMaskOrang(sumber, rect.w, rect.h);
+        buangPulauKecil(maskPanel, rect.w, rect.h, null);
         for (let y = 0; y < rect.h; y++) {
           mask.set(
             maskPanel.subarray(y * rect.w, (y + 1) * rect.w),
@@ -1318,7 +1381,7 @@ async function ambilMaskFoto(cv, asli, w, h) {
           );
         }
       }
-      return mask;
+      return { mask, panel };
     } catch (e) {
       /* Kalau modelnya sendiri gagal dimuat/dijalankan,
          sekali jalan pun akan gagal. Selain itu, coba
@@ -1326,13 +1389,15 @@ async function ambilMaskFoto(cv, asli, w, h) {
       if (bgSegGagal) throw e;
     }
   }
-  return ambilMaskOrang(buatSumberModel(cv, 0, 0, w, h), w, h);
+  const mask = await ambilMaskOrang(buatSumberModel(cv, 0, 0, w, h), w, h);
+  buangPulauKecil(mask, w, h, null);
+  return { mask, panel: null };
 }
 
 /* Mask orang jadi alpha. Dilebarkan 2px biar rambut
    dan lengan tidak kemakan, lalu dihaluskan pelan.
    Makin tinggi kerapihan, makin rapat tepinya. */
-function pakaiMaskOrang(data, mask, w, h, rapi) {
+function pakaiMaskOrang(data, mask, w, h, rapi, panel) {
   const total = w * h;
   /* Slider harus kelihatan bedanya:
      0   = mask dilebarkan 4px, ambang rendah,
@@ -1383,70 +1448,9 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
       }
     }
 
-    /* Buang bintik alpha sangat kecil yang jauh dari subjek. */
-    const label = new Int32Array(total).fill(-1);
-    const komponen = [];
-    const antre = new Int32Array(total);
-    for (let awal = 0; awal < total; awal++) {
-      if (label[awal] !== -1 || tahap[awal] <= 128) continue;
-      const id = komponen.length;
-      let kepala = 0;
-      let ekor = 0;
-      let jumlah = 0;
-      let minX = w;
-      let maxX = 0;
-      let minY = h;
-      let maxY = 0;
-      antre[ekor++] = awal;
-      label[awal] = id;
-      while (kepala < ekor) {
-        const p = antre[kepala++];
-        const x = p % w;
-        const y = (p / w) | 0;
-        jumlah++;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-        if (x > 0 && label[p - 1] === -1 && tahap[p - 1] > 128) {
-          label[p - 1] = id;
-          antre[ekor++] = p - 1;
-        }
-        if (x < w - 1 && label[p + 1] === -1 && tahap[p + 1] > 128) {
-          label[p + 1] = id;
-          antre[ekor++] = p + 1;
-        }
-        if (y > 0 && label[p - w] === -1 && tahap[p - w] > 128) {
-          label[p - w] = id;
-          antre[ekor++] = p - w;
-        }
-        if (y < h - 1 && label[p + w] === -1 && tahap[p + w] > 128) {
-          label[p + w] = id;
-          antre[ekor++] = p + w;
-        }
-      }
-      komponen.push({ jumlah, minX, maxX, minY, maxY });
-    }
-    const batasBintik = Math.max(8, total * 0.0002);
-    const besar = komponen.filter((k) => k.jumlah >= batasBintik);
-    if (besar.length) {
-      const buang = new Set();
-      komponen.forEach((k, id) => {
-        if (k.jumlah >= batasBintik) return;
-        let jarak = Infinity;
-        for (const b of besar) {
-          const dx = Math.max(b.minX - k.maxX, k.minX - b.maxX, 0);
-          const dy = Math.max(b.minY - k.maxY, k.minY - b.maxY, 0);
-          jarak = Math.min(jarak, Math.hypot(dx, dy));
-        }
-        if (jarak > 8) buang.add(id);
-      });
-      if (buang.size) {
-        for (let p = 0; p < total; p++) {
-          if (buang.has(label[p])) tahap[p] = 0;
-        }
-      }
-    }
+    /* Cek lagi setelah mask dilebarkan/dikikis, per panel
+       kalau fotonya kolase. */
+    buangPulauKecil(tahap, w, h, panel);
 
     /* Blur gaussian kecil biar tepi tidak bergerigi. */
     const blurH = new Float32Array(total);
@@ -1517,8 +1521,9 @@ const bgTool = imageTool("bg", async ({ img }) => {
       if (!bgMaskPromise || bgMaskPromise.img !== img) {
         const janji = { img, promise: null };
         janji.promise = ambilMaskFoto(cv, asli, w, h)
-          .then((mask) => {
-            if (bgMaskPromise === janji) bgMaskCache = { img, mask, w, h };
+          .then(({ mask, panel }) => {
+            if (bgMaskPromise === janji)
+              bgMaskCache = { img, mask, panel, w, h };
             return mask;
           })
           .catch((e) => {
@@ -1535,7 +1540,7 @@ const bgTool = imageTool("bg", async ({ img }) => {
     }
     if (bgMaskCache.gagal) throw new Error("mask nggak masuk akal");
     const data = new ImageData(new Uint8ClampedArray(asli.data), w, h);
-    pakaiMaskOrang(data.data, bgMaskCache.mask, w, h, rapi);
+    pakaiMaskOrang(data.data, bgMaskCache.mask, w, h, rapi, bgMaskCache.panel);
     if (proses !== bgProses) return;
     ctx.putImageData(data, 0, 0);
   } catch (e) {

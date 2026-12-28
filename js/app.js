@@ -1175,52 +1175,61 @@ async function ambilMaskSebenarnya(sumber, w, h) {
    Makin tinggi kerapihan, makin rapat tepinya. */
 function pakaiMaskOrang(data, mask, w, h, rapi) {
   const total = w * h;
-  /* Hasil dilate+blur disimpan, jadi geser slider
-     tidak mengulang proses beratnya. */
+  /* Slider harus kelihatan bedanya:
+     0   = mask dilebarkan 4px, ambang rendah,
+           fringe masih ikut, rambut paling aman.
+     50  = dilebarkan 2px, hasil standar.
+     100 = mask dikikis 2px, ambang tinggi,
+           fringe hilang, tepi paling rapat. */
+  const geser = rapi <= 50 ? 4 - rapi * 0.04 : 2 - (rapi - 50) * 0.08;
+  const radius = Math.round(Math.abs(geser));
+  const lebarkan = geser >= 0;
   let halus;
   if (
     bgHalusCache &&
     bgHalusCache.mask === mask &&
     bgHalusCache.w === w &&
-    bgHalusCache.h === h
+    bgHalusCache.h === h &&
+    bgHalusCache.radius === radius &&
+    bgHalusCache.lebarkan === lebarkan
   ) {
     halus = bgHalusCache.halus;
   } else {
-    /* Lebarkan mask 2px (dilate). */
-    const lebarH = new Float32Array(total);
-    const lebar = new Float32Array(total);
+    /* Dilate (max) atau erode (min), terpisah per arah. */
+    const tahapH = new Float32Array(total);
+    const tahap = new Float32Array(total);
     for (let y = 0; y < h; y++) {
       const baris = y * w;
       for (let x = 0; x < w; x++) {
-        const kiri = Math.max(0, x - 2);
-        const kanan = Math.min(w - 1, x + 2);
+        const kiri = Math.max(0, x - radius);
+        const kanan = Math.min(w - 1, x + radius);
         let m = mask[baris + kiri];
         for (let xx = kiri + 1; xx <= kanan; xx++) {
-          if (mask[baris + xx] > m) m = mask[baris + xx];
+          const v = mask[baris + xx];
+          if (lebarkan ? v > m : v < m) m = v;
         }
-        lebarH[baris + x] = m;
+        tahapH[baris + x] = m;
       }
     }
     for (let y = 0; y < h; y++) {
-      const atas = Math.max(0, y - 2);
-      const bawahY = Math.min(h - 1, y + 2);
+      const atas = Math.max(0, y - radius);
+      const bawahY = Math.min(h - 1, y + radius);
       for (let x = 0; x < w; x++) {
-        let m = lebarH[atas * w + x];
+        let m = tahapH[atas * w + x];
         for (let yy = atas + 1; yy <= bawahY; yy++) {
-          if (lebarH[yy * w + x] > m) m = lebarH[yy * w + x];
+          const v = tahapH[yy * w + x];
+          if (lebarkan ? v > m : v < m) m = v;
         }
-        lebar[y * w + x] = m;
+        tahap[y * w + x] = m;
       }
     }
 
-    /* Buang bintik alpha sangat kecil yang jauh dari subjek.
-     Komponen besar dan yang nempel/dekat subjek tidak disentuh,
-     jadi rambut, lengan, dan foto beberapa orang tetap aman. */
+    /* Buang bintik alpha sangat kecil yang jauh dari subjek. */
     const label = new Int32Array(total).fill(-1);
     const komponen = [];
     const antre = new Int32Array(total);
     for (let awal = 0; awal < total; awal++) {
-      if (label[awal] !== -1 || lebar[awal] <= 128) continue;
+      if (label[awal] !== -1 || tahap[awal] <= 128) continue;
       const id = komponen.length;
       let kepala = 0;
       let ekor = 0;
@@ -1240,19 +1249,19 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
-        if (x > 0 && label[p - 1] === -1 && lebar[p - 1] > 128) {
+        if (x > 0 && label[p - 1] === -1 && tahap[p - 1] > 128) {
           label[p - 1] = id;
           antre[ekor++] = p - 1;
         }
-        if (x < w - 1 && label[p + 1] === -1 && lebar[p + 1] > 128) {
+        if (x < w - 1 && label[p + 1] === -1 && tahap[p + 1] > 128) {
           label[p + 1] = id;
           antre[ekor++] = p + 1;
         }
-        if (y > 0 && label[p - w] === -1 && lebar[p - w] > 128) {
+        if (y > 0 && label[p - w] === -1 && tahap[p - w] > 128) {
           label[p - w] = id;
           antre[ekor++] = p - w;
         }
-        if (y < h - 1 && label[p + w] === -1 && lebar[p + w] > 128) {
+        if (y < h - 1 && label[p + w] === -1 && tahap[p + w] > 128) {
           label[p + w] = id;
           antre[ekor++] = p + w;
         }
@@ -1275,20 +1284,19 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
       });
       if (buang.size) {
         for (let p = 0; p < total; p++) {
-          if (buang.has(label[p])) lebar[p] = 0;
+          if (buang.has(label[p])) tahap[p] = 0;
         }
       }
     }
 
-    /* Blur gaussian kecil (kernel 1-2-1, dua arah) biar
-     tangga piksel di tepi mask jadi transisi halus. */
+    /* Blur gaussian kecil biar tepi tidak bergerigi. */
     const blurH = new Float32Array(total);
     halus = new Float32Array(total);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const kiri = lebar[y * w + Math.max(0, x - 1)];
-        const tengah = lebar[y * w + x];
-        const kanan = lebar[y * w + Math.min(w - 1, x + 1)];
+        const kiri = tahap[y * w + Math.max(0, x - 1)];
+        const tengah = tahap[y * w + x];
+        const kanan = tahap[y * w + Math.min(w - 1, x + 1)];
         blurH[y * w + x] = (kiri + tengah * 2 + kanan) / 4;
       }
     }
@@ -1301,11 +1309,13 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
       }
     }
 
-    bgHalusCache = { mask, w, h, halus };
+    bgHalusCache = { mask, w, h, radius, lebarkan, halus };
   }
-  const bawah = 30 + rapi * 0.9;
-  const rentang = Math.max(20, 90 - rapi * 0.6);
-  const gamma = 1.08 + rapi * 0.002;
+  /* Ambang ikut slider dengan rentang lebar, jadi
+     beda 0 dan 100 kelihatan, bukan cuma 1 piksel. */
+  const bawah = 10 + rapi * 1.8;
+  const rentang = Math.max(30, 140 - rapi * 1.1);
+  const gamma = 0.85 + rapi * 0.006;
   for (let p = 0; p < total; p++) {
     let a = (halus[p] - bawah) / rentang;
     if (a <= 0) {
@@ -1314,12 +1324,8 @@ function pakaiMaskOrang(data, mask, w, h, rapi) {
     }
     if (a >= 1) continue;
     a = a * a * (3 - 2 * a);
-    /* Gamma ringan: fringe setengah transparan dirapatkan,
-       bagian subjek yang opak tetap penuh. */
     a = Math.pow(a, gamma);
     if (a > 0 && a < 0.95) {
-      /* Despill ringan khusus piksel tepi: warna ditarik
-         sedikit ke abu-abu biar halo background berkurang. */
       const i = p * 4;
       const abu = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
       const campur = (1 - a) * 0.35;
@@ -1424,6 +1430,19 @@ function updateKompresInfo(file) {
               Math.max(0, Math.round((1 - blob.size / awal) * 100)) +
               "%)"
             : "";
+        /* Preview diganti hasil encode beneran, jadi beda
+           kualitas 10 dan 100 kelihatan di gambar, bukan
+           cuma angka ukuran file. */
+        const url = URL.createObjectURL(blob);
+        const pratinjau = new Image();
+        pratinjau.onload = () => {
+          const pctx = cv.getContext("2d");
+          pctx.fillStyle = "#fff";
+          pctx.fillRect(0, 0, cv.width, cv.height);
+          pctx.drawImage(pratinjau, 0, 0, cv.width, cv.height);
+          URL.revokeObjectURL(url);
+        };
+        pratinjau.src = url;
         $("info-kompres").textContent =
           "Ukuran awal " +
           fmtKB(awal) +
@@ -1443,11 +1462,11 @@ function updateKompresInfo(file) {
 }
 $("kompres-q").addEventListener("input", (e) => {
   $("kompres-q-val").textContent = e.target.value;
-  updateKompresInfo(kompresTool.state.file);
+  /* Gambar ulang dari foto asli dulu, biar preview hasil
+     encode tidak terkompres berulang-ulang. */
+  kompresTool.redraw();
 });
-$("kompres-fmt").addEventListener("change", () =>
-  updateKompresInfo(kompresTool.state.file),
-);
+$("kompres-fmt").addEventListener("change", () => kompresTool.redraw());
 $("kompres-scale").addEventListener("change", () => kompresTool.redraw());
 $("dl-kompres").addEventListener("click", () => {
   const type = $("kompres-fmt").value;
@@ -1887,7 +1906,7 @@ const cahayaTool = imageTool("cahaya", ({ img }) => {
   ctx.filter = "none";
   const sh = +$("cahaya-sh").value;
   /* Ketajaman pakai unsharp mask halus, bukan kernel kasar. */
-  if (sh > 0) unsharpMask(cv, (sh / 100) * 1.4, 2);
+  if (sh > 0) unsharpMask(cv, (sh / 100) * 2.4, 2);
 });
 let cahayaTimer;
 function cahayaRedraw() {

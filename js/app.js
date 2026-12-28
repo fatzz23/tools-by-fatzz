@@ -229,13 +229,13 @@ function imageTool(id, render) {
   const state = { img: null, file: null };
   const dl = $("dl-" + id);
   function redraw() {
-    if (state.img) render(state);
+    if (state.img) return render(state);
   }
   setupDrop(id, async (files) => {
     try {
       state.img = await loadImage(files[0]);
       state.file = files[0];
-      redraw();
+      await redraw();
       if (dl) dl.disabled = false;
     } catch (e) {
       toast(e.message);
@@ -1060,16 +1060,194 @@ function hapusBackground(d, w, h, tol) {
   }
 }
 
-const bgTool = imageTool("bg", ({ img }) => {
-  const [w, h] = cappedSize(img, 1600);
-  const cv = $("cv-bg");
+/* Segmentasi orang pakai MediaPipe, dimuat cuma pas
+   tool ini dipakai. Kalau gagal, balik ke cara lama. */
+let bgSeg = null;
+let bgSegPromise = null;
+let bgSegGagal = false;
+let bgMaskCache = null;
+let bgProses = 0;
+let bgSegAntre = Promise.resolve();
+
+function muatSegmentasi() {
+  if (bgSeg) return Promise.resolve(bgSeg);
+  if (bgSegGagal) return Promise.reject(new Error("segmentasi gagal"));
+  if (bgSegPromise) return bgSegPromise;
+  bgSegPromise = new Promise((resolve, reject) => {
+    const batas = setTimeout(() => reject(new Error("kelamaan")), 20000);
+    function siap() {
+      try {
+        const seg = new window.SelfieSegmentation({
+          locateFile: (file) =>
+            "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/" +
+            file,
+        });
+        seg.setOptions({ modelSelection: 0, selfieMode: false });
+        seg.onResults((hasil) => {
+          if (seg._tunggu) {
+            const selesai = seg._tunggu;
+            seg._tunggu = null;
+            selesai(hasil);
+          }
+        });
+        bgSeg = seg;
+        clearTimeout(batas);
+        resolve(seg);
+      } catch (e) {
+        clearTimeout(batas);
+        reject(e);
+      }
+    }
+    if (window.SelfieSegmentation) {
+      siap();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src =
+      "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js";
+    script.onload = siap;
+    script.onerror = () => {
+      clearTimeout(batas);
+      reject(new Error("script gagal dimuat"));
+    };
+    document.head.appendChild(script);
+  }).catch((e) => {
+    bgSegGagal = true;
+    bgSegPromise = null;
+    throw e;
+  });
+  return bgSegPromise;
+}
+
+function ambilMaskOrang(sumber, w, h) {
+  const jalan = bgSegAntre.then(() => ambilMaskSebenarnya(sumber, w, h));
+  bgSegAntre = jalan.catch(() => {});
+  return jalan;
+}
+
+async function ambilMaskSebenarnya(sumber, w, h) {
+  const seg = await muatSegmentasi();
+  let hasil;
+  try {
+    hasil = await new Promise((resolve, reject) => {
+      const batas = setTimeout(() => {
+        seg._tunggu = null;
+        reject(new Error("kelamaan"));
+      }, 30000);
+      seg._tunggu = (r) => {
+        clearTimeout(batas);
+        resolve(r);
+      };
+      seg.send({ image: sumber }).catch((e) => {
+        clearTimeout(batas);
+        seg._tunggu = null;
+        reject(e);
+      });
+    });
+  } catch (e) {
+    bgSegGagal = true;
+    bgSeg = null;
+    throw e;
+  }
+  if (!hasil || !hasil.segmentationMask) throw new Error("mask kosong");
+  const cv = document.createElement("canvas");
   cv.width = w;
   cv.height = h;
-  const ctx = cv.getContext("2d");
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(hasil.segmentationMask, 0, 0, w, h);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const mask = new Uint8Array(w * h);
+  let orang = 0;
+  for (let p = 0; p < mask.length; p++) {
+    mask[p] = data[p * 4];
+    if (mask[p] > 128) orang++;
+  }
+  const porsi = orang / mask.length;
+  if (porsi < 0.005 || porsi > 0.95) throw new Error("mask nggak masuk akal");
+  return mask;
+}
+
+/* Mask dilebarkan dikit biar rambut/lengan nggak kemakan,
+   terus tepinya dihaluskan. */
+function pakaiMaskOrang(data, mask, w, h, rapi) {
+  const total = w * h;
+  const radius = 2;
+  const mendatar = new Uint8Array(total);
+  const lebar = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let dx = -radius; dx <= radius; dx++) {
+        const xx = Math.min(w - 1, Math.max(0, x + dx));
+        if (mask[y * w + xx] > m) m = mask[y * w + xx];
+      }
+      mendatar[y * w + x] = m;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const yy = Math.min(h - 1, Math.max(0, y + dy));
+        if (mendatar[yy * w + x] > m) m = mendatar[yy * w + x];
+      }
+      lebar[y * w + x] = m;
+    }
+  }
+  const bawah = 30 + rapi * 0.7;
+  const rentang = Math.max(18, 70 - rapi * 0.4);
+  for (let p = 0; p < total; p++) {
+    let a = (lebar[p] - bawah) / rentang;
+    a = Math.min(1, Math.max(0, a));
+    a = a * a * (3 - 2 * a);
+    data[p * 4 + 3] = Math.round(a * data[p * 4 + 3]);
+  }
+}
+
+const bgTool = imageTool("bg", async ({ img }) => {
+  const proses = ++bgProses;
+  const [w, h] = cappedSize(img, 1600);
+  const cv = $("cv-bg");
+  const info = $("bg-info");
+  const dl = $("dl-bg");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
   drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h);
-  hapusBackground(data.data, w, h, +$("bg-tol").value);
-  ctx.putImageData(data, 0, 0);
+  const asli = ctx.getImageData(0, 0, w, h);
+  const rapi = +$("bg-tol").value;
+  dl.disabled = true;
+  info.textContent = "Memproses...";
+  try {
+    if (!bgMaskCache || bgMaskCache.img !== img) {
+      const sumber = document.createElement("canvas");
+      sumber.width = w;
+      sumber.height = h;
+      sumber.getContext("2d").drawImage(cv, 0, 0);
+      const mask = await ambilMaskOrang(sumber, w, h);
+      bgMaskCache = { img, mask, w, h };
+      if (proses !== bgProses) return;
+    }
+    if (bgMaskCache.gagal) throw new Error("mask nggak masuk akal");
+    const data = new ImageData(new Uint8ClampedArray(asli.data), w, h);
+    pakaiMaskOrang(data.data, bgMaskCache.mask, w, h, rapi);
+    if (proses !== bgProses) return;
+    ctx.putImageData(data, 0, 0);
+  } catch (e) {
+    if (proses !== bgProses) return;
+    /* Cara lama, buat background polos. */
+    if (!bgMaskCache || bgMaskCache.img !== img)
+      bgMaskCache = { img, gagal: true };
+    const data = new ImageData(new Uint8ClampedArray(asli.data), w, h);
+    hapusBackground(data.data, w, h, 25 + rapi);
+    ctx.putImageData(data, 0, 0);
+  } finally {
+    if (proses === bgProses) {
+      info.textContent =
+        "Background dihapus otomatis. Hasil paling bagus kalau background-nya polos.";
+      dl.disabled = false;
+    }
+  }
 });
 
 let bgTimer;

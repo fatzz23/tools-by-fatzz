@@ -224,382 +224,260 @@ function wrapText(ctx, text, maxW) {
   });
   return lines;
 }
-function drawBubble(ctx, text, x, y, maxW, opts) {
-  const fs = opts.fontSize,
-    lh = fs * 1.32,
-    padX = fs * 0.62,
-    padY = fs * 0.45;
-  ctx.font = fs + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  const lines = wrapText(ctx, text, maxW - padX * 2);
-  let tw = 0;
-  lines.forEach((l) => (tw = Math.max(tw, ctx.measureText(l).width)));
-  const bw = Math.min(maxW, tw + padX * 2),
-    bh = lines.length * lh + padY * 2 + fs * 0.72;
-  const bx = opts.align === "right" ? x - bw : x;
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,.14)";
-  ctx.shadowBlur = fs * 0.22;
-  ctx.shadowOffsetY = fs * 0.06;
-  ctx.fillStyle = opts.bg;
-  rr(ctx, bx, y, bw, bh, fs * 0.72);
-  ctx.fill();
-  ctx.restore();
-  /* ekor bubble */
-  ctx.fillStyle = opts.bg;
-  ctx.beginPath();
-  if (opts.align === "right") {
-    ctx.moveTo(bx + bw - fs * 0.5, y + fs * 0.25);
-    ctx.quadraticCurveTo(
-      bx + bw + fs * 0.42,
-      y + fs * 0.1,
-      bx + bw + fs * 0.3,
-      y + fs * 0.85,
-    );
-    ctx.quadraticCurveTo(
-      bx + bw - fs * 0.15,
-      y + fs * 0.75,
-      bx + bw - fs * 0.5,
-      y + fs * 0.9,
-    );
-  } else {
-    ctx.moveTo(bx + fs * 0.5, y + fs * 0.25);
-    ctx.quadraticCurveTo(bx - fs * 0.42, y + fs * 0.1, bx - fs * 0.3, y + fs * 0.85);
-    ctx.quadraticCurveTo(bx + fs * 0.15, y + fs * 0.75, bx + fs * 0.5, y + fs * 0.9);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = opts.fg;
-  ctx.textBaseline = "top";
-  lines.forEach((l, i) => ctx.fillText(l, bx + padX, y + padY + i * lh));
-  /* jam + centang */
-  ctx.font = fs * 0.66 + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  const timeW = ctx.measureText(opts.time).width;
-  ctx.fillStyle = opts.meta;
-  ctx.fillText(
-    opts.time,
-    bx + bw - padX - timeW - (opts.align === "right" ? fs * 1.05 : 0),
-    y + bh - fs * 0.95,
-  );
-  if (opts.align === "right") {
-    ctx.strokeStyle = "#53bdeb";
-    ctx.lineWidth = fs * 0.09;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    const cx = bx + bw - padX - fs * 0.82,
-      cy = y + bh - fs * 0.62;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + fs * 0.24, cy + fs * 0.24);
-    ctx.lineTo(cx + fs * 0.55, cy - fs * 0.28);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx + fs * 0.3, cy);
-    ctx.lineTo(cx + fs * 0.54, cy + fs * 0.24);
-    ctx.lineTo(cx + fs * 0.85, cy - fs * 0.28);
-    ctx.stroke();
-  }
-  return { x: bx, y: y, w: bw, h: bh };
-}
 function drawIQC(canvas) {
   const W = canvas.width,
     H = canvas.height,
     s = W / 390;
   const ctx = canvas.getContext("2d");
   const dark = segValue("iqc-theme") === "dark";
-  const mode = segValue("iqc-mode"),
-    bgType = segValue("iqc-bgtype");
-  const name = $("iqc-name").value.trim() || "fatzz";
-  const quote = $("iqc-quote").value.trim() || "";
-  const reply = $("iqc-reply").value.trim();
-  const time = ($("iqc-time").value.trim() || "21.47").replace(":", ".");
+  const bgType = segValue("iqc-bgtype");
+  let sender = $("iqc-name").value.trim();
+  if (sender && !sender.startsWith("@")) sender = "@" + sender;
+  const quote = $("iqc-quote").value.trim() || " ";
+  const time = ($("iqc-time").value.trim() || "21:47").replace(".", ":");
   const batt = Math.min(100, Math.max(1, parseInt($("iqc-batt").value) || 87));
-  const op = $("iqc-op").value.trim();
-  const react = segValue("iqc-react");
-  const status =
-    mode === "grup"
-      ? ($("iqc-members").value || "128") + " peserta"
-      : $("iqc-status").value.trim() || "online";
-  /* background */
+  const op = $("iqc-op").value.trim().toUpperCase();
+  const font = (w, px) =>
+    (w ? w + " " : "") +
+    px * s +
+    "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+
+  /* --- adegan chat di belakang, nanti diburamkan --- */
+  const scene = makeCanvas(W, H);
+  const g = scene.getContext("2d");
   if (bgType === "image" && iqcBg.img) {
-    drawCover(ctx, iqcBg.img, 0, 0, W, H);
+    drawCover(g, iqcBg.img, 0, 0, W, H);
   } else if (bgType === "color") {
-    ctx.fillStyle = $("iqc-bg1").value;
-    ctx.fillRect(0, 0, W, H);
+    g.fillStyle = $("iqc-bg1").value;
+    g.fillRect(0, 0, W, H);
   } else if (bgType === "gradient") {
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, $("iqc-bg1").value);
-    g.addColorStop(1, $("iqc-bg2").value);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, $("iqc-bg1").value);
+    grad.addColorStop(1, $("iqc-bg2").value);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = dark ? "#0b141a" : "#ece5dd";
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = dark ? "rgba(255,255,255,.045)" : "rgba(0,0,0,.05)";
+    g.fillStyle = dark ? "#0b141a" : "#ece5dd";
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = dark ? "rgba(255,255,255,.05)" : "rgba(0,0,0,.05)";
     for (let y = 0; y < H; y += 34 * s)
       for (let x = ((y / (34 * s)) % 2) * 17 * s; x < W; x += 34 * s) {
-        ctx.beginPath();
-        ctx.arc(x, y, 1.6 * s, 0, 7);
-        ctx.fill();
+        g.beginPath();
+        g.arc(x, y, 1.6 * s, 0, 7);
+        g.fill();
       }
   }
-  const onDark = dark || bgType === "image";
-  const headerBg = dark
-    ? "#1f2c34"
-    : bgType === "wa"
-      ? "#f6f6f6"
-      : "rgba(246,246,246,.94)";
-  const headerFg = dark ? "#e9edef" : "#111b21";
-  /* status bar */
-  ctx.fillStyle = headerBg;
-  ctx.fillRect(0, 0, W, 50 * s);
-  ctx.fillStyle = headerFg;
-  ctx.textBaseline = "middle";
-  ctx.font =
-    "600 " + 15 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  ctx.fillText(time, 26 * s, 27 * s);
-  if (op) {
-    ctx.font = 11 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-    ctx.fillText(op, 78 * s, 28 * s);
-  }
-  /* sinyal + wifi + baterai */
-  const ink = headerFg;
-  ctx.fillStyle = ink;
-  for (let i = 0; i < 4; i++) {
-    const bh = (4 + i * 2.2) * s;
-    rr(ctx, W - (118 - i * 6) * s, 32 * s - bh, 3.4 * s, bh, 1 * s);
-    ctx.fill();
-  }
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 1.7 * s;
-  ctx.lineCap = "round";
-  [9, 6, 3].forEach((r) => {
-    ctx.beginPath();
-    ctx.arc(W - 82 * s, 31 * s, r * s, Math.PI * 1.22, Math.PI * 1.78);
-    ctx.stroke();
+  /* header + bubble-bubble lain + input bar (semuanya ikut blur) */
+  g.fillStyle = dark ? "#1f2c34" : "#f6f6f6";
+  g.fillRect(0, 0, W, 108 * s);
+  g.fillRect(0, H - 78 * s, W, 78 * s);
+  g.fillStyle = dark ? "#2a3942" : "#ffffff";
+  rr(g, 12 * s, H - 64 * s, W - 76 * s, 40 * s, 20 * s);
+  g.fill();
+  const dummy = [
+    [26, 140, 210, 54, false],
+    [150, 212, 214, 54, true],
+    [26, 560, 240, 54, false],
+    [170, 632, 194, 54, true],
+    [26, 704, 180, 44, false],
+  ];
+  dummy.forEach(([x, y, w, h, out]) => {
+    g.fillStyle = out ? (dark ? "#005c4b" : "#d9fdd3") : dark ? "#1f2c34" : "#ffffff";
+    rr(g, x * s, y * s, w * s, h * s, 10 * s);
+    g.fill();
+    g.fillStyle = dark ? "rgba(233,237,239,.55)" : "rgba(17,27,33,.45)";
+    rr(g, (x + 14) * s, (y + 14) * s, (w - 60) * s, 9 * s, 4 * s);
+    g.fill();
+    rr(g, (x + 14) * s, (y + 30) * s, (w - 110) * s, 9 * s, 4 * s);
+    g.fill();
   });
-  ctx.beginPath();
-  ctx.arc(W - 82 * s, 31 * s, 1.4 * s, 0, 7);
-  ctx.fill();
-  ctx.font =
-    "600 " + 12.5 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  const bw = ctx.measureText(batt + "%").width;
-  ctx.fillText(batt + "%", W - 72 * s - bw, 28 * s);
+
+  /* buramkan + gelapkan background */
+  ctx.save();
+  let blurred = false;
+  try {
+    ctx.filter = "blur(" + 16 * s + "px)";
+    blurred = ctx.filter !== "none";
+  } catch (e) {
+    blurred = false;
+  }
+  const m = blurred ? 40 * s : 0;
+  ctx.drawImage(scene, -m, -m, W + m * 2, H + m * 2);
+  ctx.restore();
+  ctx.filter = "none";
+  ctx.fillStyle = dark
+    ? "rgba(0,0,0," + (blurred ? 0.28 : 0.55) + ")"
+    : "rgba(60,60,60," + (blurred ? 0.14 : 0.3) + ")";
+  ctx.fillRect(0, 0, W, H);
+
+  /* --- status bar iPhone (tetap jelas) --- */
+  const ink = dark || bgType === "image" ? "#ffffff" : "#111b21";
+  ctx.fillStyle = ink;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  if (op) {
+    ctx.font = font("600", 12.5);
+    ctx.fillText(op + " LTE", 24 * s, 27 * s);
+  }
+  ctx.font = font("700", 15.5);
+  ctx.textAlign = "center";
+  ctx.fillText(time, W / 2, 27 * s);
+  ctx.textAlign = "left";
+  ctx.font = font("600", 12.5);
+  const battTxt = batt + "%";
+  const battW = ctx.measureText(battTxt).width;
+  ctx.fillText(battTxt, W - 70 * s - battW, 28 * s);
   ctx.strokeStyle = ink;
   ctx.lineWidth = 1.1 * s;
-  rr(ctx, W - 64 * s, 20 * s, 25 * s, 13 * s, 4 * s);
+  rr(ctx, W - 62 * s, 20 * s, 25 * s, 13 * s, 4 * s);
   ctx.stroke();
-  rr(ctx, W - 62.5 * s, 21.5 * s, (22 * s * batt) / 100, 10 * s, 3 * s);
+  rr(ctx, W - 60.5 * s, 21.5 * s, (22 * s * batt) / 100, 10 * s, 3 * s);
   ctx.fill();
-  rr(ctx, W - 37.5 * s, 24 * s, 2.6 * s, 5 * s, 1.3 * s);
+  rr(ctx, W - 35.5 * s, 24 * s, 2.6 * s, 5 * s, 1.3 * s);
   ctx.fill();
-  /* header chat */
-  ctx.fillStyle = headerBg;
-  ctx.fillRect(0, 50 * s, W, 58 * s);
-  ctx.strokeStyle = dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.12)";
-  ctx.lineWidth = 1 * s;
-  ctx.beginPath();
-  ctx.moveTo(0, 108 * s);
-  ctx.lineTo(W, 108 * s);
-  ctx.stroke();
-  ctx.strokeStyle = "#0a7cff";
-  ctx.lineWidth = 2.6 * s;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.beginPath();
-  ctx.moveTo(20 * s, 66 * s);
-  ctx.lineTo(11 * s, 79 * s);
-  ctx.lineTo(20 * s, 92 * s);
-  ctx.stroke();
-  /* avatar */
-  const avColors = ["#00a884", "#7c5cd6", "#e0653a", "#2f7fc1", "#c94f7c", "#5b8c3e"];
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  ctx.fillStyle = avColors[hash % avColors.length];
-  ctx.beginPath();
-  ctx.arc(48 * s, 79 * s, 19 * s, 0, 7);
-  ctx.fill();
-  ctx.fillStyle = "#fff";
-  ctx.font =
-    "700 " + 17 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText((name[0] || "f").toUpperCase(), 48 * s, 80 * s);
-  ctx.textAlign = "left";
-  ctx.fillStyle = headerFg;
-  ctx.font =
-    "600 " + 16.5 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  let dispName = name;
-  while (ctx.measureText(dispName).width > 185 * s && dispName.length > 2)
-    dispName = dispName.slice(0, -2);
-  if (dispName !== name) dispName += "…";
-  ctx.fillText(dispName, 74 * s, 70 * s);
-  ctx.fillStyle = dark ? "#8696a0" : "#667781";
-  ctx.font = 12.5 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  ctx.fillText(status, 74 * s, 91 * s);
-  /* ikon video + telepon */
-  ctx.strokeStyle = dark ? "#aebac1" : "#54656f";
-  ctx.lineWidth = 1.8 * s;
-  rr(ctx, W - 96 * s, 69 * s, 24 * s, 17 * s, 4 * s);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(W - 72 * s, 74 * s);
-  ctx.lineTo(W - 62 * s, 68 * s);
-  ctx.lineTo(W - 62 * s, 87 * s);
-  ctx.lineTo(W - 72 * s, 81 * s);
-  ctx.closePath();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(W - 34 * s, 78 * s, 9 * s, Math.PI * 0.75, Math.PI * 1.75);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(W - 41 * s, 71 * s);
-  ctx.lineTo(W - 36 * s, 76 * s);
-  ctx.moveTo(W - 27 * s, 85 * s);
-  ctx.lineTo(W - 32 * s, 80 * s);
-  ctx.stroke();
-  /* bubble quote */
-  const fs = 17 * s,
-    maxW = 292 * s;
-  const inBg = dark ? "#1f2c34" : "#ffffff",
-    inFg = dark ? "#e9edef" : "#111b21";
-  const outBg = dark ? "#005c4b" : "#d9fdd3";
-  const quoteY = reply ? H * 0.3 : H * 0.36;
-  const qb = drawBubble(ctx, quote, 26 * s, quoteY, maxW, {
-    fontSize: fs,
-    align: "left",
-    bg: inBg,
-    fg: inFg,
-    meta: dark ? "#8696a0" : "#667781",
-    time: time,
-  });
-  if (reply) {
-    drawBubble(ctx, reply, W - 26 * s, qb.y + qb.h + 16 * s, maxW, {
-      fontSize: fs,
-      align: "right",
-      bg: outBg,
-      fg: inFg,
-      meta: dark ? "#9fd8c9" : "#667781",
-      time: time,
-    });
+
+  /* --- ukur bubble quote --- */
+  let fs = 19;
+  ctx.font = font("", fs);
+  let lines = wrapText(ctx, quote, 252 * s);
+  if (lines.length > 5) {
+    fs = 16.5;
+    ctx.font = font("", fs);
+    lines = wrapText(ctx, quote, 262 * s);
   }
-  /* reaksi di atas bubble */
-  if (react) {
-    const emojis = ["❤️", "😂", "😮", "😢", "👍", "🔥"];
-    const pillW = 252 * s,
-      pillH = 46 * s,
-      pillX = Math.min(qb.x + 6 * s, W - pillW - 14 * s),
-      pillY = qb.y - pillH - 12 * s;
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,.22)";
-    ctx.shadowBlur = 14 * s;
-    ctx.shadowOffsetY = 4 * s;
-    ctx.fillStyle = dark ? "#233138" : "#ffffff";
-    rr(ctx, pillX, pillY, pillW, pillH, pillH / 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.font =
-      25 * s + "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
-    ctx.textAlign = "center";
-    emojis.forEach((e, i) => {
-      const ex = pillX + (pillW * (i + 0.5)) / 6;
-      if (e === react) {
-        ctx.fillStyle = dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.07)";
-        ctx.beginPath();
-        ctx.arc(ex, pillY + pillH / 2, 19 * s, 0, 7);
-        ctx.fill();
-      }
-      ctx.fillText(e, ex, pillY + pillH / 2 + 1 * s);
-    });
-    ctx.textAlign = "left";
+  if (lines.length > 9) {
+    fs = 14.5;
+    ctx.font = font("", fs);
+    lines = wrapText(ctx, quote, 270 * s);
   }
-  /* context menu */
-  const menu = ["Balas", "Salin", "Teruskan", "Hapus"];
-  const menuW = 196 * s,
-    rowH = 44 * s,
-    menuH = rowH * menu.length;
-  const menuX = Math.min(qb.x + 6 * s, W - menuW - 14 * s);
-  const menuY = Math.min(qb.y + qb.h + (reply ? 92 * s : 14 * s), H - menuH - 96 * s);
+  let tw = 0;
+  lines.forEach((l) => (tw = Math.max(tw, ctx.measureText(l).width)));
+  if (sender) {
+    ctx.font = font("", fs * 0.92);
+    tw = Math.max(tw, ctx.measureText(sender).width);
+  }
+  const padX = 16 * s,
+    lh = fs * 1.3 * s;
+  const bubbleW = Math.min(300 * s, Math.max(150 * s, tw + padX * 2));
+  const bubbleH = lines.length * lh + (sender ? lh : 0) + 30 * s;
+  const menuItems = [
+    ["Beri Bintang", "☆", false],
+    ["Balas", "↩", false],
+    ["Teruskan", "↗", false],
+    ["Salin", "❐", false],
+    ["Ucapkan", "♪", false],
+    ["Laporkan", "⚠", true],
+    ["Hapus", "🗑", true],
+  ];
+  const rowH = 47 * s,
+    menuW = 258 * s,
+    menuH = rowH * menuItems.length;
+  const pillH = 54 * s,
+    pillW = 322 * s;
+  const gap = 14 * s;
+  const totalH = pillH + gap + bubbleH + gap + menuH;
+  let y = Math.max(86 * s, (H - totalH) / 2 + 18 * s);
+  const x = 26 * s;
+  const panelBg = dark ? "rgba(38,48,54,.97)" : "rgba(255,255,255,.97)";
+  const panelFg = dark ? "#e9edef" : "#111b21";
+  const shadow = () => {
+    ctx.shadowColor = "rgba(0,0,0,.35)";
+    ctx.shadowBlur = 18 * s;
+    ctx.shadowOffsetY = 6 * s;
+  };
+
+  /* --- pill reaksi emoji --- */
   ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,.24)";
-  ctx.shadowBlur = 16 * s;
-  ctx.shadowOffsetY = 5 * s;
-  ctx.fillStyle = dark ? "rgba(35,49,56,.97)" : "rgba(255,255,255,.97)";
-  rr(ctx, menuX, menuY, menuW, menuH, 14 * s);
+  shadow();
+  ctx.fillStyle = panelBg;
+  rr(ctx, x, y, pillW, pillH, pillH / 2);
   ctx.fill();
   ctx.restore();
-  menu.forEach((m, i) => {
-    const y = menuY + i * rowH;
+  const emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+  ctx.font =
+    27 * s + "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+  ctx.textAlign = "center";
+  emojis.forEach((e, i) => {
+    ctx.fillText(e, x + (pillW * (i + 0.5)) / 7, y + pillH / 2 + 1 * s);
+  });
+  const plusX = x + (pillW * 6.5) / 7;
+  ctx.fillStyle = dark ? "rgba(255,255,255,.14)" : "rgba(0,0,0,.07)";
+  ctx.beginPath();
+  ctx.arc(plusX, y + pillH / 2, 16 * s, 0, 7);
+  ctx.fill();
+  ctx.fillStyle = panelFg;
+  ctx.font = font("", 22);
+  ctx.fillText("+", plusX, y + pillH / 2 + 1 * s);
+  ctx.textAlign = "left";
+  y += pillH + gap;
+
+  /* --- bubble quote (jelas, tidak blur) --- */
+  ctx.save();
+  shadow();
+  ctx.fillStyle = dark ? "#1f2c34" : "#ffffff";
+  rr(ctx, x, y, bubbleW, bubbleH, 14 * s);
+  ctx.fill();
+  ctx.restore();
+  /* ekor kecil kiri atas bubble */
+  ctx.fillStyle = dark ? "#1f2c34" : "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(x + 8 * s, y + 4 * s);
+  ctx.quadraticCurveTo(x - 8 * s, y - 2 * s, x - 5 * s, y + 14 * s);
+  ctx.quadraticCurveTo(x + 2 * s, y + 12 * s, x + 10 * s, y + 16 * s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.textBaseline = "top";
+  ctx.fillStyle = panelFg;
+  ctx.font = font("", fs);
+  lines.forEach((l, i) => ctx.fillText(l, x + padX, y + 12 * s + i * lh));
+  let textBottom = y + 12 * s + lines.length * lh;
+  if (sender) {
+    ctx.font = font("", fs * 0.92);
+    ctx.fillStyle = dark ? "#aebac1" : "#54656f";
+    ctx.fillText(sender, x + padX, textBottom + 1 * s);
+    textBottom += lh;
+  }
+  ctx.font = font("", 11.5);
+  ctx.fillStyle = dark ? "#8696a0" : "#667781";
+  const timeW = ctx.measureText(time).width;
+  ctx.fillText(time, x + bubbleW - padX - timeW, y + bubbleH - 19 * s);
+  ctx.textBaseline = "middle";
+  y += bubbleH + gap;
+
+  /* --- menu konteks WA iPhone --- */
+  ctx.save();
+  shadow();
+  ctx.fillStyle = panelBg;
+  rr(ctx, x, y, menuW, menuH, 16 * s);
+  ctx.fill();
+  ctx.restore();
+  menuItems.forEach(([label, icon, danger], i) => {
+    const ry = y + i * rowH;
     if (i > 0) {
       ctx.strokeStyle = dark ? "rgba(255,255,255,.1)" : "rgba(0,0,0,.08)";
       ctx.lineWidth = 1 * s;
       ctx.beginPath();
-      ctx.moveTo(menuX + 14 * s, y);
-      ctx.lineTo(menuX + menuW - 14 * s, y);
+      ctx.moveTo(x + 16 * s, ry);
+      ctx.lineTo(x + menuW - 16 * s, ry);
       ctx.stroke();
     }
-    ctx.fillStyle = m === "Hapus" ? "#e5484d" : headerFg;
-    ctx.font = 15 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-    ctx.fillText(m, menuX + 16 * s, y + rowH / 2 + 1 * s);
+    ctx.fillStyle = danger ? "#e5484d" : panelFg;
+    ctx.font = font("", 16);
+    ctx.fillText(label, x + 18 * s, ry + rowH / 2 + 1 * s);
+    ctx.font =
+      17 * s + "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(icon, x + menuW - 30 * s, ry + rowH / 2 + 1 * s);
+    ctx.textAlign = "left";
   });
-  /* input bar bawah */
-  ctx.fillStyle = dark ? "#1f2c34" : "#f0f0f0";
-  ctx.fillRect(0, H - 78 * s, W, 78 * s);
-  ctx.fillStyle = dark ? "#2a3942" : "#ffffff";
-  rr(ctx, 12 * s, H - 64 * s, W - 76 * s, 40 * s, 20 * s);
-  ctx.fill();
-  ctx.fillStyle = dark ? "#8696a0" : "#8a9ba3";
-  ctx.font = 15 * s + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-  ctx.fillText("Ketik pesan", 48 * s, H - 43 * s);
-  ctx.strokeStyle = dark ? "#8696a0" : "#8a9ba3";
-  ctx.lineWidth = 2 * s;
-  ctx.beginPath();
-  ctx.arc(30 * s, H - 44 * s, 10 * s, 0, 7);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(26.5 * s, H - 47 * s, 1.3 * s, 0, 7);
-  ctx.arc(33.5 * s, H - 47 * s, 1.3 * s, 0, 7);
-  ctx.fillStyle = dark ? "#8696a0" : "#8a9ba3";
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(30 * s, H - 45 * s, 5.5 * s, Math.PI * 0.15, Math.PI * 0.85);
-  ctx.stroke();
-  ctx.fillStyle = "#00a884";
-  ctx.beginPath();
-  ctx.arc(W - 32 * s, H - 44 * s, 21 * s, 0, 7);
-  ctx.fill();
-  ctx.fillStyle = "#fff";
-  rr(ctx, W - 36 * s, H - 56 * s, 8 * s, 15 * s, 4 * s);
-  ctx.fill();
-  ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2.2 * s;
-  ctx.beginPath();
-  ctx.arc(W - 32 * s, H - 44 * s, 9 * s, Math.PI * 0.05, Math.PI * 0.95);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(W - 32 * s, H - 35 * s);
-  ctx.lineTo(W - 32 * s, H - 30 * s);
-  ctx.stroke();
 }
 function refreshIQC() {
   drawIQC($("cv-iqc"));
 }
-[
-  "iqc-name",
-  "iqc-status",
-  "iqc-members",
-  "iqc-quote",
-  "iqc-reply",
-  "iqc-time",
-  "iqc-batt",
-  "iqc-op",
-  "iqc-bg1",
-  "iqc-bg2",
-].forEach((id) => $(id).addEventListener("input", refreshIQC));
-setupSeg("iqc-mode", (v) => {
-  $("iqc-grup-row").style.display = v === "grup" ? "block" : "none";
-  refreshIQC();
-});
+["iqc-name", "iqc-quote", "iqc-time", "iqc-batt", "iqc-op", "iqc-bg1", "iqc-bg2"].forEach(
+  (id) => $(id).addEventListener("input", refreshIQC),
+);
 setupSeg("iqc-theme", refreshIQC);
-setupSeg("iqc-react", refreshIQC);
 setupSeg("iqc-bgtype", (v) => {
   $("iqc-bgcolor-row").style.display =
     v === "color" || v === "gradient" ? "flex" : "none";
@@ -1192,56 +1070,83 @@ $("dl-teks").addEventListener("click", () =>
   downloadCanvas($("cv-teks"), "teks-fatzz.png"),
 );
 
-/* ================= 13. Kolase foto ================= */
-const kolaseState = { imgs: [] };
+/* ================= 13. Kolase foto (2-8 foto) ================= */
+const kolaseState = { imgs: [], dipilih: 0 };
 function renderKolase() {
   const imgs = kolaseState.imgs;
-  if (!imgs.length) return;
+  if (imgs.length < 2) return;
   const layout = segValue("kolase-layout"),
     gap = 12;
   const cv = $("cv-kolase"),
     ctx = cv.getContext("2d");
-  let cols, rows, cellW, cellH;
-  if (layout === "grid") {
-    cols = 2;
-    rows = 2;
-    cellW = 594;
-    cellH = 594;
-    cv.width = 1200;
-    cv.height = 1200;
-  } else if (layout === "h") {
-    cols = imgs.length;
-    rows = 1;
-    cellW = Math.floor((1600 - gap * (cols + 1)) / cols);
-    cellH = 900;
-    cv.width = 1600;
-    cv.height = 900 + gap * 2;
+  const n = imgs.length;
+  /* Tentukan jumlah kolom per baris.
+     Grid otomatis: 2 foto menyamping, 3-4 jadi 2 kolom,
+     5-6 jadi 3 kolom x 2 baris, 7-8 jadi 3 kolom x 3 baris.
+     Baris yang isinya lebih sedikit dibuat lebih lebar
+     biar nggak ada kotak kosong. */
+  let perBaris;
+  if (layout === "h") {
+    perBaris = [n];
+  } else if (layout === "v") {
+    perBaris = imgs.map(() => 1);
   } else {
-    cols = 1;
-    rows = imgs.length;
-    cellW = 900;
-    cellH = Math.floor((1600 - gap * (rows + 1)) / rows);
-    cv.width = 900 + gap * 2;
+    const cols = n <= 2 ? n : n <= 4 ? 2 : 3;
+    const rows = Math.ceil(n / cols);
+    perBaris = [];
+    let sisa = n;
+    for (let r = 0; r < rows; r++) {
+      const isi = Math.ceil(sisa / (rows - r));
+      perBaris.push(isi);
+      sisa -= isi;
+    }
+  }
+  const rows = perBaris.length;
+  const maxCols = Math.max(...perBaris);
+  if (layout === "h") {
+    cv.width = 1600;
+    cv.height = (n <= 4 ? 900 : 700) + gap * 2;
+  } else if (layout === "v") {
+    cv.width = 924;
     cv.height = 1600;
+  } else {
+    cv.width = 1200;
+    const cell = Math.floor((1200 - gap * (maxCols + 1)) / maxCols);
+    cv.height = gap * (rows + 1) + cell * rows;
   }
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, cv.width, cv.height);
-  imgs.forEach((img, i) => {
-    const cx = gap + (i % cols) * (cellW + gap),
-      cy = gap + Math.floor(i / cols) * (cellH + gap);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx, cy, cellW, cellH);
-    ctx.clip();
-    drawCover(ctx, img, cx, cy, cellW, cellH);
-    ctx.restore();
+  const cellH = Math.floor((cv.height - gap * (rows + 1)) / rows);
+  let idx = 0;
+  perBaris.forEach((isi, r) => {
+    const cellW = Math.floor((cv.width - gap * (isi + 1)) / isi);
+    for (let c = 0; c < isi; c++) {
+      const img = imgs[idx++];
+      const cx = gap + c * (cellW + gap),
+        cy = gap + r * (cellH + gap);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cx, cy, cellW, cellH);
+      ctx.clip();
+      drawCover(ctx, img, cx, cy, cellW, cellH);
+      ctx.restore();
+    }
   });
   $("dl-kolase").disabled = false;
-  $("info-kolase").textContent = imgs.length + " foto digabung. Pilih lagi buat ganti.";
+  $("info-kolase").textContent =
+    n +
+    " foto digabung" +
+    (kolaseState.dipilih > 8 ? " (maksimal 8, sisanya nggak dipakai)" : "") +
+    ". Pilih lagi buat ganti.";
 }
 setupDrop("kolase", async (files) => {
   try {
-    kolaseState.imgs = await Promise.all(files.slice(0, 4).map(loadImage));
+    if (files.length < 2) {
+      toast("Pilih minimal 2 foto buat kolase.");
+      return;
+    }
+    kolaseState.dipilih = files.length;
+    kolaseState.imgs = await Promise.all(files.slice(0, 8).map(loadImage));
     renderKolase();
   } catch (e) {
     toast(e.message);
@@ -1249,7 +1154,7 @@ setupDrop("kolase", async (files) => {
 });
 setupSeg("kolase-layout", renderKolase);
 $("dl-kolase").addEventListener("click", () =>
-  downloadCanvas($("cv-kolase"), "kolase-fatzz.jpg", "image/jpeg", 0.92),
+  downloadCanvas($("cv-kolase"), "kolase-fatzz.png"),
 );
 
 /* ================= 14. Palet warna ================= */

@@ -35,10 +35,15 @@ function fallbackCopy(txt, msg) {
 
 /* ---------- pindah tool ---------- */
 function openTool(id, scroll = true) {
-  $$(".panel").forEach((p) => p.classList.toggle("open", p.id === "panel-" + id));
-  $$(".tool-card").forEach((c) => c.classList.toggle("active", c.dataset.tool === id));
+  $$(".panel").forEach((p) =>
+    p.classList.toggle("open", p.id === "panel-" + id),
+  );
+  $$(".tool-card").forEach((c) =>
+    c.classList.toggle("active", c.dataset.tool === id),
+  );
   const panel = $("panel-" + id);
-  if (panel && scroll) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (panel && scroll)
+    panel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 $$(".tool-card").forEach((c) =>
   c.addEventListener("click", () => openTool(c.dataset.tool)),
@@ -79,7 +84,9 @@ function setupDrop(id, onFiles) {
     }),
   );
   drop.addEventListener("drop", (e) => {
-    const f = [...e.dataTransfer.files].filter((x) => x.type.startsWith("image/"));
+    const f = [...e.dataTransfer.files].filter((x) =>
+      x.type.startsWith("image/"),
+    );
     if (f.length) onFiles(f);
   });
 }
@@ -282,7 +289,13 @@ function drawIQC(canvas) {
     [26, 704, 180, 44, false],
   ];
   dummy.forEach(([x, y, w, h, out]) => {
-    g.fillStyle = out ? (dark ? "#005c4b" : "#d9fdd3") : dark ? "#1f2c34" : "#ffffff";
+    g.fillStyle = out
+      ? dark
+        ? "#005c4b"
+        : "#d9fdd3"
+      : dark
+        ? "#1f2c34"
+        : "#ffffff";
     rr(g, x * s, y * s, w * s, h * s, 10 * s);
     g.fill();
     g.fillStyle = dark ? "rgba(233,237,239,.55)" : "rgba(17,27,33,.45)";
@@ -361,14 +374,100 @@ function drawIQC(canvas) {
   const bubbleW = Math.min(300 * s, Math.max(150 * s, tw + padX * 2));
   const bubbleH = lines.length * lh + (sender ? lh : 0) + 30 * s;
   const menuItems = [
-    ["Beri Bintang", "☆", false],
-    ["Balas", "↩", false],
-    ["Teruskan", "↗", false],
-    ["Salin", "❐", false],
-    ["Ucapkan", "♪", false],
-    ["Laporkan", "⚠", true],
-    ["Hapus", "🗑", true],
+    ["Beri Bintang", "star", false],
+    ["Balas", "reply", false],
+    ["Teruskan", "forward", false],
+    ["Salin", "copy", false],
+    ["Ucapkan", "speak", false],
+    ["Laporkan", "warn", true],
+    ["Hapus", "trash", true],
   ];
+  /* ikon menu outline tipis ala WA iOS, digambar manual */
+  function menuIcon(kind, cx, cy, color) {
+    const u = s;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.6 * u;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    if (kind === "star") {
+      for (let i = 0; i < 10; i++) {
+        const r = (i % 2 === 0 ? 10 : 4.2) * u;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const px = cx + r * Math.cos(a);
+        const py = cy + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    } else if (kind === "reply" || kind === "forward") {
+      const d = kind === "reply" ? -1 : 1;
+      ctx.moveTo(cx + d * 9 * u, cy + 7 * u);
+      ctx.quadraticCurveTo(cx + d * 9 * u, cy - 2 * u, cx, cy - 2 * u);
+      ctx.lineTo(cx - d * 8 * u, cy - 2 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - d * 3 * u, cy - 8 * u);
+      ctx.lineTo(cx - d * 9 * u, cy - 2 * u);
+      ctx.lineTo(cx - d * 3 * u, cy + 4 * u);
+      ctx.stroke();
+    } else if (kind === "copy") {
+      rr(ctx, cx - 3 * u, cy - 9 * u, 12 * u, 14 * u, 2.5 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 6 * u, cy + 5 * u);
+      ctx.lineTo(cx - 6 * u, cy - 5 * u);
+      ctx.quadraticCurveTo(cx - 6 * u, cy - 8 * u, cx - 3 * u, cy - 8 * u);
+      ctx.stroke();
+    } else if (kind === "speak") {
+      rr(ctx, cx - 10 * u, cy - 8 * u, 20 * u, 13 * u, 4 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 5 * u, cy + 5 * u);
+      ctx.lineTo(cx - 5 * u, cy + 10 * u);
+      ctx.lineTo(cx + 1 * u, cy + 5 * u);
+      ctx.stroke();
+    } else if (kind === "warn") {
+      ctx.moveTo(cx, cy - 10 * u);
+      ctx.lineTo(cx + 10 * u, cy + 8 * u);
+      ctx.lineTo(cx - 10 * u, cy + 8 * u);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 3 * u);
+      ctx.lineTo(cx, cy + 3 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy + 6 * u, 1.1 * u, 0, 7);
+      ctx.fill();
+    } else if (kind === "trash") {
+      ctx.moveTo(cx - 9 * u, cy - 6 * u);
+      ctx.lineTo(cx + 9 * u, cy - 6 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 3 * u, cy - 6 * u);
+      ctx.lineTo(cx - 3 * u, cy - 9 * u);
+      ctx.lineTo(cx + 3 * u, cy - 9 * u);
+      ctx.lineTo(cx + 3 * u, cy - 6 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 7 * u, cy - 6 * u);
+      ctx.lineTo(cx - 5.5 * u, cy + 9 * u);
+      ctx.lineTo(cx + 5.5 * u, cy + 9 * u);
+      ctx.lineTo(cx + 7 * u, cy - 6 * u);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 2.5 * u, cy - 2 * u);
+      ctx.lineTo(cx - 2 * u, cy + 6 * u);
+      ctx.moveTo(cx + 2.5 * u, cy - 2 * u);
+      ctx.lineTo(cx + 2 * u, cy + 6 * u);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   const rowH = 47 * s,
     menuW = 258 * s,
     menuH = rowH * menuItems.length;
@@ -395,7 +494,8 @@ function drawIQC(canvas) {
   ctx.restore();
   const emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
   ctx.font =
-    27 * s + "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+    27 * s +
+    "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
   ctx.textAlign = "center";
   emojis.forEach((e, i) => {
     ctx.fillText(e, x + (pillW * (i + 0.5)) / 7, y + pillH / 2 + 1 * s);
@@ -464,19 +564,26 @@ function drawIQC(canvas) {
     ctx.fillStyle = danger ? "#e5484d" : panelFg;
     ctx.font = font("", 16);
     ctx.fillText(label, x + 18 * s, ry + rowH / 2 + 1 * s);
-    ctx.font =
-      17 * s + "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(icon, x + menuW - 30 * s, ry + rowH / 2 + 1 * s);
-    ctx.textAlign = "left";
+    menuIcon(
+      icon,
+      x + menuW - 30 * s,
+      ry + rowH / 2,
+      danger ? "#e5484d" : panelFg,
+    );
   });
 }
 function refreshIQC() {
   drawIQC($("cv-iqc"));
 }
-["iqc-name", "iqc-quote", "iqc-time", "iqc-batt", "iqc-op", "iqc-bg1", "iqc-bg2"].forEach(
-  (id) => $(id).addEventListener("input", refreshIQC),
-);
+[
+  "iqc-name",
+  "iqc-quote",
+  "iqc-time",
+  "iqc-batt",
+  "iqc-op",
+  "iqc-bg1",
+  "iqc-bg2",
+].forEach((id) => $(id).addEventListener("input", refreshIQC));
 setupSeg("iqc-theme", refreshIQC);
 setupSeg("iqc-bgtype", (v) => {
   $("iqc-bgcolor-row").style.display =
@@ -501,7 +608,10 @@ refreshIQC();
 
 /* ================= 2. HD-in foto ================= */
 const hdTool = imageTool("hd", ({ img }) => {
-  const scale = Math.min(2, 4000 / Math.max(img.naturalWidth, img.naturalHeight));
+  const scale = Math.min(
+    2,
+    4000 / Math.max(img.naturalWidth, img.naturalHeight),
+  );
   const w = Math.round(img.naturalWidth * scale),
     h = Math.round(img.naturalHeight * scale);
   const after = $("cv-hd-after"),
@@ -583,9 +693,12 @@ const bgTool = imageTool("bg", ({ img }) => {
   const tol = +$("bg-tol").value,
     feather = 28;
   for (let i = 0; i < d.length; i += 4) {
-    const dist = Math.sqrt((d[i] - r) ** 2 + (d[i + 1] - g) ** 2 + (d[i + 2] - b) ** 2);
+    const dist = Math.sqrt(
+      (d[i] - r) ** 2 + (d[i + 1] - g) ** 2 + (d[i + 2] - b) ** 2,
+    );
     if (dist < tol) d[i + 3] = 0;
-    else if (dist < tol + feather) d[i + 3] = Math.round((255 * (dist - tol)) / feather);
+    else if (dist < tol + feather)
+      d[i + 3] = Math.round((255 * (dist - tol)) / feather);
   }
   ctx.putImageData(data, 0, 0);
 });
@@ -665,7 +778,12 @@ const konverterTool = imageTool("konverter", ({ img }) => {
 $("konverter-fmt").addEventListener("change", () => konverterTool.redraw());
 $("dl-konverter").addEventListener("click", () => {
   const type = $("konverter-fmt").value;
-  downloadCanvas($("cv-konverter"), "konversi-fatzz." + extOf(type), type, 0.92);
+  downloadCanvas(
+    $("cv-konverter"),
+    "konversi-fatzz." + extOf(type),
+    type,
+    0.92,
+  );
 });
 
 /* ================= 6. Resize sosmed ================= */
@@ -693,7 +811,8 @@ const resizeTool = imageTool("resize", ({ img }) => {
   }
 });
 $("resize-preset").addEventListener("change", (e) => {
-  $("resize-custom").style.display = e.target.value === "custom" ? "flex" : "none";
+  $("resize-custom").style.display =
+    e.target.value === "custom" ? "flex" : "none";
   resizeTool.redraw();
 });
 ["resize-w", "resize-h"].forEach((id) =>
@@ -719,7 +838,9 @@ function mapRange(text, upper, lower, digit) {
     .join("");
 }
 function mapTable(text, table) {
-  return [...text].map((ch) => table[ch] || table[ch.toLowerCase()] || ch).join("");
+  return [...text]
+    .map((ch) => table[ch] || table[ch.toLowerCase()] || ch)
+    .join("");
 }
 const FONT_STYLES = [
   ["Bold", (t) => mapRange(t, 0x1d400, 0x1d41a, 0x1d7ce)],
@@ -1022,7 +1143,9 @@ const teksTool = imageTool("teks", ({ img }) => {
   if (!text) return;
   const fs = Math.max(14, (cv.width * +$("teks-size").value) / 100);
   ctx.font =
-    "700 " + fs + "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+    "700 " +
+    fs +
+    "px -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   ctx.globalAlpha = +$("teks-op").value / 100;
   ctx.fillStyle = $("teks-color").value;
   ctx.shadowColor = "rgba(0,0,0,.45)";
@@ -1302,7 +1425,8 @@ function qrMatrix(text) {
       break;
     }
   }
-  if (!version) throw new Error("Teks kepanjangan, maksimal sekitar 213 karakter");
+  if (!version)
+    throw new Error("Teks kepanjangan, maksimal sekitar 213 karakter");
   const bits = [];
   const push = (val, len) => {
     for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
@@ -1380,7 +1504,11 @@ function qrMatrix(text) {
         return;
       for (let dy = -2; dy <= 2; dy++)
         for (let dx = -2; dx <= 2; dx++)
-          set(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1 ? 1 : 0);
+          set(
+            cx + dx,
+            cy + dy,
+            Math.max(Math.abs(dx), Math.abs(dy)) !== 1 ? 1 : 0,
+          );
     }),
   );
   /* cadangkan area format */
@@ -1450,7 +1578,8 @@ function qrMatrix(text) {
   /* version info */
   if (version >= 7) {
     let vrem = version;
-    for (let i = 0; i < 12; i++) vrem = (vrem << 1) ^ ((vrem >>> 11) & 1 ? 0x1f25 : 0);
+    for (let i = 0; i < 12; i++)
+      vrem = (vrem << 1) ^ ((vrem >>> 11) & 1 ? 0x1f25 : 0);
     const vinfo = (version << 12) | vrem;
     for (let i = 0; i < 18; i++) {
       const bit = (vinfo >>> i) & 1;
@@ -1490,7 +1619,9 @@ function renderQR() {
       }),
     );
     $("info-qr").textContent =
-      "QR siap, versi " + (size - 17) / 4 + ". Scan pakai kamera HP buat mastiin.";
+      "QR siap, versi " +
+      (size - 17) / 4 +
+      ". Scan pakai kamera HP buat mastiin.";
   } catch (e) {
     $("info-qr").textContent = e.message;
   }

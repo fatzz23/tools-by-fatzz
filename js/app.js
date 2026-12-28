@@ -822,7 +822,244 @@ $("dl-hd").addEventListener("click", () =>
   downloadCanvas($("cv-hd-after"), "hd-fatzz.png"),
 );
 
-/* ================= 3. Hapus background ================= */
+/* Hapus background: yang dihapus cuma area yang nyambung
+   ke tepi foto (flood fill dari pinggir). Warna mirip
+   background di tengah foto, misalnya kulit atau baju,
+   nggak ikut hilang karena nggak nyambung ke tepi. */
+function hapusBackground(d, w, h, tol) {
+  const total = w * h;
+  if (!total) return;
+
+  function jarak2(i, r, g, b) {
+    const dr = d[i] - r;
+    const dg = d[i + 1] - g;
+    const db = d[i + 2] - b;
+    return dr * dr + dg * dg + db * db;
+  }
+
+  /* Ambil contoh warna dari sekeliling tepi foto, lalu
+     kelompokkan warna yang mirip jadi palet background. */
+  const kelompok = [];
+  function contoh(p, sisi) {
+    const i = p * 4;
+    for (const k of kelompok) {
+      if (jarak2(i, k.r / k.n, k.g / k.n, k.b / k.n) <= 24 * 24) {
+        k.r += d[i];
+        k.g += d[i + 1];
+        k.b += d[i + 2];
+        k.n++;
+        k.sisi |= sisi;
+        return;
+      }
+    }
+    kelompok.push({ r: d[i], g: d[i + 1], b: d[i + 2], n: 1, sisi });
+  }
+  const langkah = Math.max(1, Math.floor((2 * w + 2 * h) / 1600));
+  for (let x = 0; x < w; x += langkah) {
+    contoh(x, 1);
+    contoh((h - 1) * w + x, 2);
+  }
+  for (let y = 0; y < h; y += langkah) {
+    contoh(y * w, 4);
+    contoh(y * w + w - 1, 8);
+  }
+  for (const k of kelompok) {
+    k.r /= k.n;
+    k.g /= k.n;
+    k.b /= k.n;
+  }
+  /* Warna yang muncul di minimal dua sisi foto lebih
+     mungkin background beneran. Orang yang nempel di satu
+     tepi saja (misalnya baju di tepi bawah) jadi nggak
+     ikut dianggap background. */
+  let palet = kelompok.filter((k) => {
+    let sisi = 0;
+    for (let bit = 1; bit <= 8; bit <<= 1) if (k.sisi & bit) sisi++;
+    return sisi >= 2;
+  });
+  if (!palet.length) palet = kelompok;
+  palet.sort((a, b) => b.n - a.n);
+  palet = palet.slice(0, 16);
+  if (!palet.length) return;
+
+  function paletTerdekat(p) {
+    const i = p * 4;
+    let terbaik = 0;
+    let jarak = Infinity;
+    for (let k = 0; k < palet.length; k++) {
+      const j = jarak2(i, palet[k].r, palet[k].g, palet[k].b);
+      if (j < jarak) {
+        jarak = j;
+        terbaik = k;
+      }
+    }
+    return [terbaik, Math.sqrt(jarak)];
+  }
+
+  /* Flood fill dari tepi. Piksel tetangga ikut background
+     kalau warnanya dekat dengan piksel background di
+     sebelahnya DAN masih dekat dengan warna palet asalnya.
+     Syarat kedua itu yang mencegah area hapus merembet
+     pelan-pelan masuk ke orang lewat gradasi warna. */
+  /* Piksel di garis tepi subjek (beda warna besar dengan
+     tetangganya, misalnya batas rambut/lengan dengan
+     dinding) dilindungi: nggak boleh jadi background dan
+     flood fill nggak bisa menyeberang lewat situ. Ini yang
+     menjaga lengan yang warnanya mirip dinding tetap utuh
+     walau toleransi dinaikkan tinggi. */
+  const dilindungi = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      const i = p * 4;
+      if (
+        x < w - 1 &&
+        jarak2((p + 1) * 4, d[i], d[i + 1], d[i + 2]) > 16 * 16
+      ) {
+        dilindungi[p] = 1;
+        dilindungi[p + 1] = 1;
+      }
+      if (
+        y < h - 1 &&
+        jarak2((p + w) * 4, d[i], d[i + 1], d[i + 2]) > 16 * 16
+      ) {
+        dilindungi[p] = 1;
+        dilindungi[p + w] = 1;
+      }
+    }
+  }
+
+  const bg = new Uint8Array(total);
+  const asal = new Int16Array(total).fill(-1);
+  const antre = new Int32Array(total);
+  let kepala = 0;
+  let ekor = 0;
+  function tanam(p) {
+    if (bg[p] || dilindungi[p]) return;
+    const [k, jarak] = paletTerdekat(p);
+    if (jarak > Math.max(tol * 0.9, 24)) return;
+    bg[p] = 1;
+    asal[p] = k;
+    antre[ekor++] = p;
+  }
+  for (let x = 0; x < w; x++) {
+    tanam(x);
+    tanam((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    tanam(y * w);
+    tanam(y * w + w - 1);
+  }
+  const batasLangkah = Math.min(12, Math.max(7, tol * 0.12));
+  const batasLangkah2 = batasLangkah * batasLangkah;
+  const tol2 = tol * 0.9 * (tol * 0.9);
+  while (kepala < ekor) {
+    const p = antre[kepala++];
+    const x = p % w;
+    const y = (p / w) | 0;
+    const tetangga = [];
+    if (x > 0) tetangga.push(p - 1);
+    if (x < w - 1) tetangga.push(p + 1);
+    if (y > 0) tetangga.push(p - w);
+    if (y < h - 1) tetangga.push(p + w);
+    for (const q of tetangga) {
+      if (bg[q] || dilindungi[q]) continue;
+      const k = asal[p];
+      if (jarak2(q * 4, d[p * 4], d[p * 4 + 1], d[p * 4 + 2]) > batasLangkah2)
+        continue;
+      if (jarak2(q * 4, palet[k].r, palet[k].g, palet[k].b) > tol2) continue;
+      bg[q] = 1;
+      asal[q] = k;
+      antre[ekor++] = q;
+    }
+  }
+
+  /* Alpha: subjek selalu utuh (alpha 1), termasuk piksel
+     tepinya. Mask background dikikis 1-2 piksel di batas
+     subjek: piksel background yang nempel subjek dibuat
+     setengah transparan dan warnanya diambil dari piksel
+     subjek sebelahnya, jadi rambut dan lengan nggak
+     kemakan sedikit pun. Feather-nya cuma ke arah luar
+     (sisi background). Kalau ada sisa fringe tipis, itu
+     lebih baik daripada subjek ikut hilang. */
+  const alpha = new Float32Array(total).fill(1);
+  const jarakKeSubjek = new Int16Array(total).fill(99);
+  const antreTepi = new Int32Array(total);
+  let kepalaTepi = 0;
+  let ekorTepi = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (!bg[p]) continue;
+      const tetangga = [];
+      if (x > 0) tetangga.push(p - 1);
+      if (x < w - 1) tetangga.push(p + 1);
+      if (y > 0) tetangga.push(p - w);
+      if (y < h - 1) tetangga.push(p + w);
+      const subjek = tetangga.filter((q) => !bg[q]);
+      if (!subjek.length) continue;
+      jarakKeSubjek[p] = 1;
+      antreTepi[ekorTepi++] = p;
+      /* Warna fringe ikut warna subjek sebelahnya biar
+         siluet rambut/lengan tetap kelihatan penuh. */
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const q of subjek) {
+        r += d[q * 4];
+        g += d[q * 4 + 1];
+        b += d[q * 4 + 2];
+      }
+      d[p * 4] = r / subjek.length;
+      d[p * 4 + 1] = g / subjek.length;
+      d[p * 4 + 2] = b / subjek.length;
+    }
+  }
+  while (kepalaTepi < ekorTepi) {
+    const p = antreTepi[kepalaTepi++];
+    if (jarakKeSubjek[p] >= 3) continue;
+    const x = p % w;
+    const y = (p / w) | 0;
+    const tetangga = [];
+    if (x > 0) tetangga.push(p - 1);
+    if (x < w - 1) tetangga.push(p + 1);
+    if (y > 0) tetangga.push(p - w);
+    if (y < h - 1) tetangga.push(p + w);
+    for (const q of tetangga) {
+      if (!bg[q] || jarakKeSubjek[q] !== 99) continue;
+      jarakKeSubjek[q] = jarakKeSubjek[p] + 1;
+      antreTepi[ekorTepi++] = q;
+    }
+  }
+  for (let p = 0; p < total; p++) {
+    if (!bg[p]) continue;
+    if (jarakKeSubjek[p] === 1) alpha[p] = 0.65;
+    else if (jarakKeSubjek[p] === 2) alpha[p] = 0.22;
+    else if (jarakKeSubjek[p] === 3) alpha[p] = 0.07;
+    else alpha[p] = 0;
+  }
+  /* Piksel terlindungi di sisi background (warnanya persis
+     warna palet) jangan dibiarkan opak penuh, cukup jadi
+     fringe tipis. Piksel subjek warnanya lebih jauh dari
+     palet, jadi tetap utuh. */
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (bg[p] || !dilindungi[p]) continue;
+      const nempelBg =
+        (x > 0 && bg[p - 1]) ||
+        (x < w - 1 && bg[p + 1]) ||
+        (y > 0 && bg[p - w]) ||
+        (y < h - 1 && bg[p + w]);
+      if (!nempelBg) continue;
+      if (paletTerdekat(p)[1] <= 14) alpha[p] = 0.55;
+    }
+  }
+  for (let p = 0; p < total; p++) {
+    d[p * 4 + 3] = Math.round(alpha[p] * d[p * 4 + 3]);
+  }
+}
+
 const bgTool = imageTool("bg", ({ img }) => {
   const [w, h] = cappedSize(img, 1600);
   const cv = $("cv-bg");
@@ -830,78 +1067,11 @@ const bgTool = imageTool("bg", ({ img }) => {
   cv.height = h;
   const ctx = cv.getContext("2d");
   drawScaled(ctx, img, 0, 0, img.naturalWidth, img.naturalHeight, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h),
-    d = data.data;
-  /* Warna background: rata-rata 4 pojok. Koordinat di-clamp
-     biar nggak baca piksel di luar gambar. */
-  let r = 0,
-    g = 0,
-    b = 0,
-    n = 0;
-  const patch = Math.max(2, Math.round(Math.min(w, h) * 0.02));
-  [
-    [0, 0],
-    [w - patch, 0],
-    [0, h - patch],
-    [w - patch, h - patch],
-  ].forEach(([x0, y0]) => {
-    for (let dy = 0; dy < patch; dy++)
-      for (let dx = 0; dx < patch; dx++) {
-        const i = ((y0 + dy) * w + (x0 + dx)) * 4;
-        r += d[i];
-        g += d[i + 1];
-        b += d[i + 2];
-        n++;
-      }
-  });
-  r /= n;
-  g /= n;
-  b /= n;
-  const tol = +$("bg-tol").value,
-    feather = 42;
-  const alpha = new Float32Array(w * h);
-  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-    const dist = Math.sqrt(
-      (d[i] - r) ** 2 + (d[i + 1] - g) ** 2 + (d[i + 2] - b) ** 2,
-    );
-    let a;
-    if (dist <= tol) a = 0;
-    else if (dist >= tol + feather) a = 1;
-    else {
-      /* ramp halus (smoothstep) di zona transisi */
-      const t = (dist - tol) / feather;
-      a = t * t * (3 - 2 * t);
-    }
-    alpha[p] = a;
-    if (a > 0 && a < 1) {
-      /* Buang sisa warna background di tepi (despill) biar
-         nggak ada halo warna background nempel di objek. */
-      d[i] = Math.min(255, Math.max(0, (d[i] - r * (1 - a)) / a));
-      d[i + 1] = Math.min(255, Math.max(0, (d[i + 1] - g * (1 - a)) / a));
-      d[i + 2] = Math.min(255, Math.max(0, (d[i + 2] - b * (1 - a)) / a));
-    }
-  }
-  /* Blur alpha 3x3 satu putaran: tepi jadi anti-aliased,
-     nggak bergerigi. */
-  const blurred = new Float32Array(alpha);
-  for (let y = 1; y < h - 1; y++)
-    for (let x = 1; x < w - 1; x++) {
-      const p = y * w + x;
-      blurred[p] =
-        (alpha[p - w - 1] +
-          alpha[p - w] * 2 +
-          alpha[p - w + 1] +
-          alpha[p - 1] * 2 +
-          alpha[p] * 4 +
-          alpha[p + 1] * 2 +
-          alpha[p + w - 1] +
-          alpha[p + w] * 2 +
-          alpha[p + w + 1]) /
-        16;
-    }
-  for (let p = 0; p < w * h; p++) d[p * 4 + 3] = Math.round(blurred[p] * 255);
+  const data = ctx.getImageData(0, 0, w, h);
+  hapusBackground(data.data, w, h, +$("bg-tol").value);
   ctx.putImageData(data, 0, 0);
 });
+
 let bgTimer;
 $("bg-tol").addEventListener("input", (e) => {
   $("bg-tol-val").textContent = e.target.value;

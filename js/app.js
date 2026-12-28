@@ -1065,6 +1065,7 @@ function hapusBackground(d, w, h, tol) {
 let bgSeg = null;
 let bgSegPromise = null;
 let bgSegGagal = false;
+let bgSegPercobaan = 0;
 let bgMaskCache = null;
 let bgMaskPromise = null;
 let bgHalusCache = null;
@@ -1073,7 +1074,11 @@ let bgSegAntre = Promise.resolve();
 
 function muatSegmentasi() {
   if (bgSeg) return Promise.resolve(bgSeg);
-  if (bgSegGagal) return Promise.reject(new Error("segmentasi gagal"));
+  /* Gagal sekali (mis. CDN lagi lambat) jangan dikunci
+     selamanya, coba lagi sampai 3 kali. */
+  if (bgSegGagal && bgSegPercobaan >= 3)
+    return Promise.reject(new Error("segmentasi gagal"));
+  bgSegGagal = false;
   if (bgSegPromise) return bgSegPromise;
   bgSegPromise = new Promise((resolve, reject) => {
     const batas = setTimeout(() => reject(new Error("kelamaan")), 20000);
@@ -1115,6 +1120,7 @@ function muatSegmentasi() {
     document.head.appendChild(script);
   }).catch((e) => {
     bgSegGagal = true;
+    bgSegPercobaan++;
     bgSegPromise = null;
     throw e;
   });
@@ -1148,6 +1154,7 @@ async function ambilMaskSebenarnya(sumber, w, h) {
     });
   } catch (e) {
     bgSegGagal = true;
+    bgSegPercobaan++;
     bgSeg = null;
     throw e;
   }
@@ -1225,10 +1232,6 @@ function deteksiPanelKolase(data, w, h) {
         }
         const awal = i;
         let jumlah = 0;
-        let minX = x;
-        let maxX = x;
-        let minY = y;
-        let maxY = y;
         while (i < panjang - minSisi && pecahan[i] >= 0.88) {
           jumlah += pecahan[i];
           i++;
@@ -1395,7 +1398,15 @@ function buangPulauKecil(nilai, w, h, panel, batasPersen = 0.06) {
 }
 
 async function ambilMaskFoto(cv, asli, w, h) {
-  const panel = deteksiPanelKolase(asli.data, w, h);
+  /* Deteksi panel cuma bonus kerapihan. Kalau dia error,
+     segmentasi foto utuh tetap harus jalan, bukan jatuh
+     ke cara lama yang background-nya tidak terhapus. */
+  let panel = null;
+  try {
+    panel = deteksiPanelKolase(asli.data, w, h);
+  } catch (e) {
+    panel = null;
+  }
   if (panel) {
     try {
       const mask = new Uint8Array(w * h);
@@ -1580,7 +1591,11 @@ const bgTool = imageTool("bg", async ({ img }) => {
   dl.disabled = true;
   info.textContent = "Memproses...";
   try {
-    if (!bgMaskCache || bgMaskCache.img !== img) {
+    if (
+      !bgMaskCache ||
+      bgMaskCache.img !== img ||
+      (bgMaskCache.gagal && (bgMaskCache.percobaan || 0) < 3)
+    ) {
       /* Geser slider pas model masih jalan tidak boleh
          menjalankan segmentasi panel berulang-ulang. */
       if (!bgMaskPromise || bgMaskPromise.img !== img) {
@@ -1592,7 +1607,15 @@ const bgTool = imageTool("bg", async ({ img }) => {
             return mask;
           })
           .catch((e) => {
-            if (bgMaskPromise === janji) bgMaskCache = { img, gagal: true };
+            if (bgMaskPromise === janji)
+              bgMaskCache = {
+                img,
+                gagal: true,
+                percobaan:
+                  bgMaskCache && bgMaskCache.img === img
+                    ? (bgMaskCache.percobaan || 0) + 1
+                    : 1,
+              };
             throw e;
           })
           .finally(() => {
@@ -1605,7 +1628,22 @@ const bgTool = imageTool("bg", async ({ img }) => {
     }
     if (bgMaskCache.gagal) throw new Error("mask nggak masuk akal");
     const data = new ImageData(new Uint8ClampedArray(asli.data), w, h);
-    pakaiMaskOrang(data.data, bgMaskCache.mask, w, h, rapi, bgMaskCache.panel);
+    try {
+      pakaiMaskOrang(
+        data.data,
+        bgMaskCache.mask,
+        w,
+        h,
+        rapi,
+        bgMaskCache.panel,
+      );
+    } catch (e) {
+      /* Mask-nya sudah dapat, jangan sampai background
+         balik utuh cuma karena tahap kerapihan error.
+         Pakai mask apa adanya. */
+      for (let p = 0; p < w * h; p++)
+        data.data[p * 4 + 3] = bgMaskCache.mask[p] > 128 ? 255 : 0;
+    }
     if (proses !== bgProses) return;
     ctx.putImageData(data, 0, 0);
   } catch (e) {

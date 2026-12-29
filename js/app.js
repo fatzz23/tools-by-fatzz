@@ -530,12 +530,12 @@ function drawIQC(canvas) {
   const rowH = 47 * s,
     menuW = 258 * s,
     menuH = rowH * menuItems.length;
-  const pillH = 62 * s,
-    pillW = 338 * s;
-  const gap = 14 * s;
+  const pillH = 76 * s,
+    pillW = 358 * s;
+  const gap = 12 * s;
   const totalH = pillH + gap + bubbleH + gap + menuH;
   let y = Math.max(86 * s, (H - totalH) / 2 + 18 * s);
-  const x = 26 * s;
+  const x = 16 * s;
   const panelBg = dark ? "rgba(38,48,54,.97)" : "rgba(255,255,255,.97)";
   const panelFg = dark ? "#e9edef" : "#111b21";
   const shadow = () => {
@@ -546,18 +546,26 @@ function drawIQC(canvas) {
 
   /* --- pill reaksi emoji --- */
   ctx.save();
-  shadow();
-  ctx.fillStyle = panelBg;
+  ctx.shadowColor = "rgba(0,0,0,.45)";
+  ctx.shadowBlur = 24 * s;
+  ctx.shadowOffsetY = 8 * s;
+  /* semi-transparan di atas background blur, kayak material iOS */
+  ctx.fillStyle = dark ? "rgba(32,42,48,.84)" : "rgba(255,255,255,.86)";
   rr(ctx, x, y, pillW, pillH, pillH / 2);
   ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = dark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.08)";
+  ctx.lineWidth = 1 * s;
+  rr(ctx, x + 0.5 * s, y + 0.5 * s, pillW - 1 * s, pillH - 1 * s, pillH / 2);
+  ctx.stroke();
   ctx.restore();
   /* emoji Apple asli dari gambar biar gaya-nya sama di semua perangkat,
      besar mengisi pill kayak WA iPhone asli */
   const emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
   const emojiCodes = ["1f44d", "2764-fe0f", "1f602", "1f62e", "1f622", "1f64f"];
-  const emojiSize = 46 * s;
+  const emojiSize = 62 * s;
   ctx.font =
-    40 * s +
+    54 * s +
     "px 'Apple Color Emoji','Noto Color Emoji','Segoe UI Emoji',sans-serif";
   ctx.textAlign = "center";
   emojis.forEach((e, i) => {
@@ -583,10 +591,10 @@ function drawIQC(canvas) {
   const plusX = x + (pillW * 6.5) / 7;
   ctx.fillStyle = dark ? "rgba(255,255,255,.14)" : "rgba(0,0,0,.07)";
   ctx.beginPath();
-  ctx.arc(plusX, y + pillH / 2, 18 * s, 0, 7);
+  ctx.arc(plusX, y + pillH / 2, 22 * s, 0, 7);
   ctx.fill();
   ctx.fillStyle = panelFg;
-  ctx.font = font("", 24);
+  ctx.font = font("", 30);
   ctx.fillText("+", plusX, y + pillH / 2 + 1 * s);
   ctx.textAlign = "left";
   y += pillH + gap;

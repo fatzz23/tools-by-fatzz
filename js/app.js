@@ -276,6 +276,20 @@ function wrapText(ctx, text, maxW) {
   });
   return lines;
 }
+const emojiCache = {};
+function emojiImg(code) {
+  if (!emojiCache[code]) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => refreshIQC();
+    img.src =
+      "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/" +
+      code +
+      ".png";
+    emojiCache[code] = img;
+  }
+  return emojiCache[code];
+}
 function drawIQC(canvas) {
   const W = canvas.width,
     H = canvas.height,
@@ -516,8 +530,8 @@ function drawIQC(canvas) {
   const rowH = 47 * s,
     menuW = 258 * s,
     menuH = rowH * menuItems.length;
-  const pillH = 54 * s,
-    pillW = 322 * s;
+  const pillH = 62 * s,
+    pillW = 338 * s;
   const gap = 14 * s;
   const totalH = pillH + gap + bubbleH + gap + menuH;
   let y = Math.max(86 * s, (H - totalH) / 2 + 18 * s);
@@ -537,21 +551,42 @@ function drawIQC(canvas) {
   rr(ctx, x, y, pillW, pillH, pillH / 2);
   ctx.fill();
   ctx.restore();
+  /* emoji digambar dari gambar biar gaya-nya sama di semua perangkat,
+     besar mengisi pill kayak WA iPhone asli */
   const emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+  const emojiCodes = ["1f44d", "2764", "1f602", "1f62e", "1f622", "1f64f"];
+  const emojiSize = 42 * s;
   ctx.font =
-    27 * s +
-    "px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+    40 * s +
+    "px 'Apple Color Emoji','Noto Color Emoji','Segoe UI Emoji',sans-serif";
   ctx.textAlign = "center";
   emojis.forEach((e, i) => {
-    ctx.fillText(e, x + (pillW * (i + 0.5)) / 7, y + pillH / 2 + 1 * s);
+    const cx = x + (pillW * (i + 0.5)) / 7;
+    const img = emojiImg(emojiCodes[i]);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.25)";
+    ctx.shadowBlur = 3 * s;
+    ctx.shadowOffsetY = 1.5 * s;
+    if (img && img.complete && img.naturalWidth) {
+      ctx.drawImage(
+        img,
+        cx - emojiSize / 2,
+        y + pillH / 2 - emojiSize / 2,
+        emojiSize,
+        emojiSize,
+      );
+    } else {
+      ctx.fillText(e, cx, y + pillH / 2 + 2 * s);
+    }
+    ctx.restore();
   });
   const plusX = x + (pillW * 6.5) / 7;
   ctx.fillStyle = dark ? "rgba(255,255,255,.14)" : "rgba(0,0,0,.07)";
   ctx.beginPath();
-  ctx.arc(plusX, y + pillH / 2, 16 * s, 0, 7);
+  ctx.arc(plusX, y + pillH / 2, 18 * s, 0, 7);
   ctx.fill();
   ctx.fillStyle = panelFg;
-  ctx.font = font("", 22);
+  ctx.font = font("", 24);
   ctx.fillText("+", plusX, y + pillH / 2 + 1 * s);
   ctx.textAlign = "left";
   y += pillH + gap;

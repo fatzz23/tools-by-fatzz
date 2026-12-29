@@ -1094,6 +1094,56 @@
   bindTouch("nyelip-left", "touchLeft");
   bindTouch("nyelip-right", "touchRight");
 
+  // tombol layar penuh, biar di HP lebih gampang mainnya
+  const wrap = document.getElementById("nyelip-wrap");
+  const fsBtn = document.getElementById("nyelip-fullscreen");
+  const fsMsg = document.getElementById("nyelip-fs-msg");
+
+  function isFullscreen() {
+    return Boolean(
+      document.fullscreenElement || document.webkitFullscreenElement,
+    );
+  }
+
+  function updateFsBtn() {
+    if (fsBtn)
+      fsBtn.textContent = isFullscreen() ? "Keluar layar penuh" : "Layar penuh";
+  }
+
+  async function toggleFullscreen() {
+    if (fsMsg) fsMsg.hidden = true;
+    try {
+      if (isFullscreen()) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else if (wrap && wrap.requestFullscreen) {
+        await wrap.requestFullscreen();
+        // kunci miring kalau browser mengizinkan, abaikan kalau tidak
+        if (screen.orientation && screen.orientation.lock) {
+          try {
+            await screen.orientation.lock("landscape");
+          } catch (err) {
+            void err;
+          }
+        }
+      } else if (wrap && wrap.webkitRequestFullscreen) {
+        wrap.webkitRequestFullscreen();
+      } else if (fsMsg) {
+        // iOS Safari di iPhone belum mendukung fullscreen untuk elemen
+        fsMsg.hidden = false;
+      }
+    } catch (err) {
+      void err;
+      if (fsMsg) fsMsg.hidden = false;
+    }
+    updateFsBtn();
+    canvas.focus();
+  }
+
+  if (fsBtn) fsBtn.addEventListener("click", toggleFullscreen);
+  document.addEventListener("fullscreenchange", updateFsBtn);
+  document.addEventListener("webkitfullscreenchange", updateFsBtn);
+
   // geser jari di layar buat belok
   let touchStartX = null;
   canvas.addEventListener(

@@ -754,8 +754,11 @@ https://fatzz.vercel.app</textarea>
         <p class="sub">
           Selap-selip di antara kendaraan. Skor berkurang terus, jangan nabrak.
         </p>
-        <div class="game-wrap">
+        <div class="game-wrap" id="nyelip-wrap">
           <canvas id="cv-nyelip" width="960" height="540"></canvas>
+          <button class="game-fs-btn" id="nyelip-fullscreen" type="button">
+            Layar penuh
+          </button>
           <div class="game-overlay" id="nyelip-overlay">
             <p class="game-title">Nyelip Macet</p>
             <p class="game-desc">
@@ -770,6 +773,10 @@ https://fatzz.vercel.app</textarea>
             <button id="nyelip-right" aria-label="Belok kanan">&#9654;</button>
           </div>
         </div>
+        <p class="game-fs-msg" id="nyelip-fs-msg" hidden>
+          Browser ini belum mendukung layar penuh. Coba putar HP jadi miring
+          biar layarnya lebih lega.
+        </p>
       </section>
     </main>
     <footer>

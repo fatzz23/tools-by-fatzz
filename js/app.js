@@ -530,8 +530,8 @@ function drawIQC(canvas) {
   const rowH = 47 * s,
     menuW = 258 * s,
     menuH = rowH * menuItems.length;
-  const pillH = 64 * s,
-    pillW = 340 * s;
+  const pillH = 54 * s,
+    pillW = 322 * s;
   const gap = 12 * s;
   const totalH = pillH + gap + bubbleH + gap + menuH;
   let y = Math.max(86 * s, (H - totalH) / 2 + 18 * s);
@@ -563,9 +563,9 @@ function drawIQC(canvas) {
      besar mengisi pill kayak WA iPhone asli */
   const emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
   const emojiCodes = ["1f44d", "2764-fe0f", "1f602", "1f62e", "1f622", "1f64f"];
-  const emojiSize = 48 * s;
+  const emojiSize = 38 * s;
   ctx.font =
-    44 * s +
+    36 * s +
     "px 'Apple Color Emoji','Noto Color Emoji','Segoe UI Emoji',sans-serif";
   ctx.textAlign = "center";
   emojis.forEach((e, i) => {
@@ -591,10 +591,10 @@ function drawIQC(canvas) {
   const plusX = x + (pillW * 6.5) / 7;
   ctx.fillStyle = dark ? "rgba(255,255,255,.14)" : "rgba(0,0,0,.07)";
   ctx.beginPath();
-  ctx.arc(plusX, y + pillH / 2, 19 * s, 0, 7);
+  ctx.arc(plusX, y + pillH / 2, 16 * s, 0, 7);
   ctx.fill();
   ctx.fillStyle = panelFg;
-  ctx.font = font("", 26);
+  ctx.font = font("", 22);
   ctx.fillText("+", plusX, y + pillH / 2 + 1 * s);
   ctx.textAlign = "left";
   y += pillH + gap;

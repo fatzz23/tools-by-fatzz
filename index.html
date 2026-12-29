@@ -250,26 +250,6 @@
           ><b>QR Code</b><span>Bikin QR dari teks/link</span>
         </button>
       </div>
-      <h2>Game</h2>
-      <div class="grid">
-        <button class="tool-card" data-tool="nyelip">
-          <span class="ic"
-            ><svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <circle cx="5.5" cy="17" r="3.5" />
-              <circle cx="18.5" cy="17" r="3.5" />
-              <path
-                d="M5.5 17L9 9h4l2 5h3.5M9 9L7.5 5H5M13 9l1.5-4h2"
-              /></svg></span
-          ><b>Nyelip Macet</b><span>Selap-selip di jalanan</span>
-        </button>
-      </div>
       <section class="panel" id="panel-iqc">
         <h2>IQC Generator</h2>
         <div class="cols">
@@ -300,7 +280,7 @@
                 />
               </div>
               <div>
-                <label>Merek Kartu</label
+                <label>Provider</label
                 ><input
                   type="text"
                   id="iqc-op"
@@ -749,35 +729,6 @@ https://fatzz.vercel.app</textarea>
           </div>
         </div>
       </section>
-      <section class="panel" id="panel-nyelip">
-        <h2>Nyelip Macet</h2>
-        <p class="sub">
-          Selap-selip di antara kendaraan. Skor berkurang terus, jangan nabrak.
-        </p>
-        <div class="game-wrap" id="nyelip-wrap">
-          <canvas id="cv-nyelip" width="960" height="540"></canvas>
-          <button class="game-fs-btn" id="nyelip-fullscreen" type="button">
-            Layar penuh
-          </button>
-          <div class="game-overlay" id="nyelip-overlay">
-            <p class="game-title">Nyelip Macet</p>
-            <p class="game-desc">
-              Panah kiri/kanan atau sentuh layar buat belok.<br />
-              Panah atas buat ngebut, bawah buat ngerem.
-            </p>
-            <button class="btn" id="nyelip-start">Gas!</button>
-            <p class="game-best" id="nyelip-best"></p>
-          </div>
-          <div class="game-touch">
-            <button id="nyelip-left" aria-label="Belok kiri">&#9664;</button>
-            <button id="nyelip-right" aria-label="Belok kanan">&#9654;</button>
-          </div>
-        </div>
-        <p class="game-fs-msg" id="nyelip-fs-msg" hidden>
-          Browser ini belum mendukung layar penuh. Coba putar HP jadi miring
-          biar layarnya lebih lega.
-        </p>
-      </section>
     </main>
     <footer>
       <p>
@@ -789,6 +740,5 @@ https://fatzz.vercel.app</textarea>
     </footer>
     <div class="toast" id="toast"></div>
     <script src="js/app.js"></script>
-    <script src="js/game.js"></script>
   </body>
 </html>

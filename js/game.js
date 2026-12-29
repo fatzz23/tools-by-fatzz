@@ -1,7 +1,10 @@
 "use strict";
 
 /* Nyelip Macet - game selap-selip motor di jalanan macet.
-   Semua digambar pakai canvas, nggak pakai gambar dari luar. */
+   Semua digambar pakai canvas, nggak pakai gambar dari luar.
+   Render jalan pakai proyeksi segmen pseudo-3D klasik:
+   tiap titik (x menyamping, z jarak) diproyeksikan ke layar,
+   makin jauh z-nya makin dekat ke horizon dan makin kecil. */
 
 (function () {
   const canvas = document.getElementById("cv-nyelip");
@@ -9,12 +12,19 @@
   const ctx = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
-  const horizon = 205;
+  const horizon = Math.round(H * 0.4);
   const overlay = document.getElementById("nyelip-overlay");
   const startBtn = document.getElementById("nyelip-start");
   const bestLabel = document.getElementById("nyelip-best");
 
   const laneX = [-1.5, -0.5, 0.5, 1.5];
+  const roadHalf = 2.2; // setengah lebar jalan, dalam satuan lajur
+  const camBack = 7; // jarak kamera di belakang pemain
+  // kecepatan km/jam diubah ke satuan z per detik.
+  // Lalu lintas jalan searah lebih pelan dari pemain, jadi
+  // pemain yang menyalip mereka, bukan mereka yang mengejar.
+  const zPerKmh = 0.38;
+  const helmetColors = ["#f2c14e", "#e33b32", "#ecf0f1", "#2471a3", "#2e4053"];
   const carColors = [
     "#c0392b",
     "#2471a3",
@@ -56,7 +66,7 @@
 
   function resetGame() {
     score = 12000;
-    speed = 42;
+    speed = 48;
     distance = 0;
     playerX = 0;
     steer = 0;
@@ -76,31 +86,83 @@
     }
   }
 
-  function spawnVehicle() {
+  // Kendaraan lain jalan searah dengan kecepatan sendiri (km/jam),
+  // selalu lebih pelan dari kecepatan jelajah pemain. Posisi x-nya
+  // tetap di lajurnya, tidak pernah pindah mengejar pemain.
+  function spawnVehicle(atZ) {
     const lane = Math.floor(Math.random() * 4);
     const roll = Math.random();
     let kind = "mobil";
-    if (roll > 0.86) kind = "bus";
-    else if (roll > 0.7) kind = "truk";
-    else if (roll > 0.58) kind = "angkot";
+    let ownSpeed = 24 + Math.random() * 14;
+    if (roll < 0.32) {
+      kind = "motor";
+      ownSpeed = 30 + Math.random() * 15;
+    } else if (roll < 0.44) {
+      kind = "angkot";
+      ownSpeed = 20 + Math.random() * 12;
+    } else if (roll < 0.54) {
+      kind = "truk";
+      ownSpeed = 18 + Math.random() * 12;
+    } else if (roll < 0.62) {
+      kind = "bus";
+      ownSpeed = 18 + Math.random() * 12;
+    }
+    // motor sering jalan di sela lajur, kendaraan besar tetap di tengah lajur
+    const x =
+      laneX[lane] +
+      (kind === "motor"
+        ? (Math.random() - 0.5) * 0.56
+        : (Math.random() - 0.5) * 0.12);
+    const z = atZ !== undefined ? atZ : 84 + Math.random() * 16;
+    // jangan spawn menumpuk kendaraan lain yang masih jauh di depan
+    const blocked = vehicles.some(function (v) {
+      return Math.abs(v.z - z) < 11 && Math.abs(v.x - x) < 0.8;
+    });
+    if (blocked || vehicles.length >= 15) return false;
     vehicles.push({
       lane: lane,
-      x: laneX[lane] + (Math.random() - 0.5) * 0.12,
-      z: 92 + Math.random() * 14,
+      x: x,
+      z: z,
       kind: kind,
       color: carColors[Math.floor(Math.random() * carColors.length)],
-      ownSpeed: 0.32 + Math.random() * 0.22,
+      helmet: helmetColors[Math.floor(Math.random() * helmetColors.length)],
+      ownSpeed: ownSpeed,
       counted: false,
+    });
+    return true;
+  }
+
+  // Gerak relatif lalu lintas: z bertambah kalau kendaraan lain
+  // lebih cepat dari pemain (menjauh), berkurang kalau pemain
+  // menyalip. Hilang di belakang pemain atau kalau menjauh sekali.
+  function moveTraffic(dt, refSpeed) {
+    vehicles.forEach(function (v) {
+      v.z += (v.ownSpeed - refSpeed) * zPerKmh * dt;
+    });
+    vehicles = vehicles.filter(function (v) {
+      return v.z > -4 && v.z < 135;
     });
   }
 
-  // posisi layar dari posisi jalan: x menyamping, z jarak ke depan
+  /* Proyeksi pseudo-3D.
+     x: posisi menyamping dalam satuan lajur (0 = tengah jalan)
+     z: jarak ke depan (0 = posisi pemain, makin besar makin jauh)
+     u: lebar 1 lajur dalam piksel di jarak itu, buat skala sprite.
+     Kendaraan lain tetap di lajur dunianya; kamera cuma ikut
+     geser sedikit (15%) mengikuti pemain. Dulu kameranya ikut
+     75% sedangkan sprite pemain cuma geser 58px per lajur, jadi
+     jalan dan kendaraan berayun menyamping jauh lebih besar
+     daripada motor pemain dan terasa ikut mengejar saat belok.
+     Sekarang sprite pemain digeser pakai proyeksi yang sama,
+     jadi pemain yang berpindah lajur, bukan kendaraannya. */
+  const camFollow = 0.15;
   function project(x, z) {
-    const scale = 9.5 / Math.max(z, 0.6);
+    const dz = z + camBack;
+    const u = 1500 / dz;
     return {
-      x: W / 2 + (x - playerX * 0.55) * scale * 52,
-      y: horizon + (H - horizon) * (1 - Math.min(1, 7.5 / Math.max(z, 0.6))),
-      scale: scale,
+      x: W / 2 + (x - playerX * camFollow) * u,
+      y: horizon + 2600 / dz,
+      u: u,
     };
   }
 
@@ -126,165 +188,153 @@
     return "rgb(" + r + "," + g + "," + b + ")";
   }
 
+  // poligon trapesium antara dua jarak, dari x kiri sampai x kanan
+  function quad(x1, z1, x2, z2, fill) {
+    const a = project(x1, z2);
+    const b = project(x2, z2);
+    const c = project(x2, z1);
+    const d = project(x1, z1);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function drawSky() {
-    const sky = ctx.createLinearGradient(0, 0, 0, horizon + 30);
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon + 10);
     sky.addColorStop(0, "#1d3557");
     sky.addColorStop(0.55, "#7b4b6d");
     sky.addColorStop(0.85, "#e8833a");
     sky.addColorStop(1, "#f6b352");
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, W, horizon + 30);
+    ctx.fillRect(0, 0, W, horizon + 10);
 
     // matahari terbenam
     const sun = ctx.createRadialGradient(
       W * 0.72,
-      horizon - 26,
+      horizon - 22,
       4,
       W * 0.72,
-      horizon - 26,
+      horizon - 22,
       90,
     );
     sun.addColorStop(0, "rgba(255,236,180,0.95)");
     sun.addColorStop(0.35, "rgba(255,190,90,0.55)");
     sun.addColorStop(1, "rgba(255,160,60,0)");
     ctx.fillStyle = sun;
-    ctx.fillRect(W * 0.72 - 95, horizon - 121, 190, 190);
+    ctx.fillRect(W * 0.72 - 95, horizon - 117, 190, 190);
     ctx.fillStyle = "#ffe9b0";
     ctx.beginPath();
-    ctx.arc(W * 0.72, horizon - 26, 26, 0, Math.PI * 2);
+    ctx.arc(W * 0.72, horizon - 22, 24, 0, Math.PI * 2);
     ctx.fill();
 
     // awan tipis
     ctx.fillStyle = "rgba(255,205,170,0.35)";
     const clouds = [
-      [120, 52, 130],
-      [330, 34, 90],
-      [620, 66, 150],
-      [840, 40, 105],
+      [120, 46, 130],
+      [330, 30, 90],
+      [620, 58, 150],
+      [840, 36, 105],
     ];
     clouds.forEach(function (c) {
       ctx.beginPath();
-      ctx.ellipse(c[0], c[1], c[2] / 2, 11, 0, 0, Math.PI * 2);
-      ctx.ellipse(c[0] + 26, c[1] - 8, c[2] / 3, 9, 0, 0, Math.PI * 2);
+      ctx.ellipse(c[0], c[1], c[2] / 2, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(c[0] + 26, c[1] - 8, c[2] / 3, 8, 0, 0, Math.PI * 2);
       ctx.fill();
     });
 
-    // gedung jauh
+    // skyline gedung jauh, kecil di horizon
     ctx.fillStyle = "#2b2a4a";
     let bx = -10;
     let seed = 7;
     while (bx < W + 20) {
       seed = (seed * 37 + 11) % 97;
-      const bw = 34 + (seed % 44);
-      const bh = 46 + (seed % 78);
+      const bw = 30 + (seed % 38);
+      const bh = 30 + (seed % 52);
       ctx.fillRect(bx, horizon - bh, bw, bh);
-      ctx.fillStyle = "rgba(255,214,120,0.85)";
-      for (let wy = horizon - bh + 8; wy < horizon - 8; wy += 13) {
-        for (let wx = bx + 5; wx < bx + bw - 5; wx += 11) {
-          if ((wx * 3 + wy * 7) % 5 !== 0) ctx.fillRect(wx, wy, 4, 6);
+      ctx.fillStyle = "rgba(255,214,120,0.8)";
+      for (let wy = horizon - bh + 7; wy < horizon - 7; wy += 11) {
+        for (let wx = bx + 5; wx < bx + bw - 5; wx += 10) {
+          if ((wx * 3 + wy * 7) % 5 !== 0) ctx.fillRect(wx, wy, 3.5, 5);
         }
       }
       ctx.fillStyle = "#2b2a4a";
-      bx += bw + 4;
+      bx += bw + 5;
     }
   }
 
   function drawRoad() {
-    // tanah / trotoar
-    const ground = ctx.createLinearGradient(0, horizon, 0, H);
-    ground.addColorStop(0, "#3d4a3a");
-    ground.addColorStop(1, "#24301f");
-    ctx.fillStyle = ground;
+    // tanah dasar di bawah horizon
+    ctx.fillStyle = "#2e3d2a";
     ctx.fillRect(0, horizon, W, H - horizon);
 
-    const leftTop = project(-2.35, 90).x;
-    const rightTop = project(2.35, 90).x;
-    const leftBot = project(-2.35, 1.2).x;
-    const rightBot = project(2.35, 1.2).x;
+    const segLen = 2.5;
+    const segCount = 46;
+    const frac = roadOffset % segLen;
+    const baseIndex = Math.floor(roadOffset / segLen);
 
-    // aspal
-    const asphalt = ctx.createLinearGradient(0, horizon, 0, H);
-    asphalt.addColorStop(0, "#4a4a52");
-    asphalt.addColorStop(1, "#2c2c33");
-    ctx.fillStyle = asphalt;
-    ctx.beginPath();
-    ctx.moveTo(leftTop, horizon);
-    ctx.lineTo(rightTop, horizon);
-    ctx.lineTo(rightBot, H);
-    ctx.lineTo(leftBot, H);
-    ctx.closePath();
-    ctx.fill();
+    // gambar dari segmen terjauh ke terdekat
+    for (let i = segCount - 1; i >= 0; i--) {
+      const zNear = i * segLen - frac;
+      const zFar = zNear + segLen;
+      const even = (baseIndex + i) % 2 === 0;
+      const yFar = project(0, zFar).y;
+      const yNear = project(0, zNear).y;
 
-    // pita aspal bergantian biar kerasa jalan
-    for (let i = 0; i < 22; i++) {
-      const z1 = ((i * 4 + (roadOffset % 4)) % 88) + 1.4;
-      const z2 = z1 + 2;
-      if (Math.floor((i * 4 + roadOffset) / 4) % 2 === 0) continue;
-      const a = project(-2.35, z2);
-      const b = project(2.35, z2);
-      const c = project(2.35, z1);
-      const d = project(-2.35, z1);
-      ctx.fillStyle = "rgba(255,255,255,0.045)";
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.lineTo(c.x, c.y);
-      ctx.lineTo(d.x, d.y);
-      ctx.closePath();
-      ctx.fill();
-    }
+      // pita tanah bergantian biar kerasa bergerak
+      ctx.fillStyle = even ? "#33452e" : "#2b3c27";
+      ctx.fillRect(0, yFar, W, yNear - yFar + 1);
 
-    // garis tepi
-    [-2.3, 2.3].forEach(function (ex) {
-      ctx.strokeStyle = "#e8e3d5";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      const top = project(ex, 90);
-      const bot = project(ex, 1.2);
-      ctx.moveTo(top.x, top.y);
-      ctx.lineTo(bot.x, bot.y);
-      ctx.stroke();
-    });
-
-    // garis lajur putus-putus
-    [-1, 0, 1].forEach(function (lx) {
-      for (let i = 0; i < 20; i++) {
-        const z1 = ((i * 4.6 + (roadOffset % 4.6)) % 90) + 1.5;
-        const z2 = z1 + 1.7;
-        const a = project(lx, z2);
-        const b = project(lx, z1);
-        ctx.strokeStyle = "rgba(246,220,120,0.9)";
-        ctx.lineWidth = Math.max(1, a.scale * 2.4);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
+      // bahu jalan merah-putih
+      quad(
+        -roadHalf - 0.22,
+        zNear,
+        roadHalf + 0.22,
+        zFar,
+        even ? "#b8433a" : "#e8e3d5",
+      );
+      // aspal
+      quad(-roadHalf, zNear, roadHalf, zFar, even ? "#3d3d45" : "#36363e");
+      // garis tepi
+      quad(-roadHalf, zNear, -roadHalf + 0.07, zFar, "#e8e3d5");
+      quad(roadHalf - 0.07, zNear, roadHalf, zFar, "#e8e3d5");
+      // garis lajur putus-putus, cuma di segmen genap
+      if (even) {
+        [-1, 0, 1].forEach(function (lx) {
+          quad(lx - 0.035, zNear, lx + 0.035, zFar, "rgba(246,220,120,0.9)");
+        });
       }
-    });
+    }
   }
 
   function drawSideObject(obj) {
-    const p = project(obj.side * 3.1, obj.z);
-    const s = p.scale;
-    if (s < 0.06) return;
+    // bangunan lebih jauh dari tepi jalan biar nggak nutupin pandangan
+    const dist = obj.kind === 2 ? 4.1 : 3.05;
+    const p = project(obj.side * dist, obj.z);
+    const u = p.u;
+    if (u < 7 || p.y < horizon) return;
     const baseY = p.y;
 
     if (obj.kind === 0) {
       // pohon
       ctx.fillStyle = "rgba(0,0,0,0.25)";
       ctx.beginPath();
-      ctx.ellipse(p.x, baseY, 26 * s, 6 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(p.x, baseY, 0.42 * u, 0.09 * u, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#5a4030";
-      ctx.fillRect(p.x - 3 * s, baseY - 52 * s, 6 * s, 52 * s);
+      ctx.fillRect(p.x - 0.045 * u, baseY - 0.8 * u, 0.09 * u, 0.8 * u);
       const greens = ["#2f6b35", "#3a7d40", "#2a5d30"];
       for (let i = 0; i < 3; i++) {
         ctx.fillStyle = greens[i];
         ctx.beginPath();
         ctx.arc(
-          p.x + (i - 1) * 17 * s,
-          baseY - (72 + (i % 2) * 14) * s,
-          (27 - i * 3) * s,
+          p.x + (i - 1) * 0.26 * u,
+          baseY - (1.1 + (i % 2) * 0.22) * u,
+          (0.42 - i * 0.05) * u,
           0,
           Math.PI * 2,
         );
@@ -293,81 +343,221 @@
     } else if (obj.kind === 1) {
       // lampu jalan
       ctx.strokeStyle = "#39424a";
-      ctx.lineWidth = Math.max(1, 3.4 * s);
+      ctx.lineWidth = Math.max(1, 0.05 * u);
       ctx.beginPath();
       ctx.moveTo(p.x, baseY);
-      ctx.lineTo(p.x, baseY - 92 * s);
-      ctx.lineTo(p.x - obj.side * 24 * s, baseY - 98 * s);
+      ctx.lineTo(p.x, baseY - 1.45 * u);
+      ctx.lineTo(p.x - obj.side * 0.38 * u, baseY - 1.54 * u);
       ctx.stroke();
       const glow = ctx.createRadialGradient(
-        p.x - obj.side * 26 * s,
-        baseY - 98 * s,
+        p.x - obj.side * 0.4 * u,
+        baseY - 1.54 * u,
         1,
-        p.x - obj.side * 26 * s,
-        baseY - 98 * s,
-        34 * s,
+        p.x - obj.side * 0.4 * u,
+        baseY - 1.54 * u,
+        0.55 * u,
       );
       glow.addColorStop(0, "rgba(255,224,150,0.9)");
       glow.addColorStop(1, "rgba(255,210,110,0)");
       ctx.fillStyle = glow;
       ctx.fillRect(
-        p.x - obj.side * 26 * s - 36 * s,
-        baseY - 134 * s,
-        72 * s,
-        72 * s,
+        p.x - obj.side * 0.4 * u - 0.58 * u,
+        baseY - 2.12 * u,
+        1.16 * u,
+        1.16 * u,
       );
       ctx.fillStyle = "#ffe6a8";
       ctx.beginPath();
-      ctx.arc(p.x - obj.side * 26 * s, baseY - 98 * s, 4.4 * s, 0, Math.PI * 2);
+      ctx.arc(
+        p.x - obj.side * 0.4 * u,
+        baseY - 1.54 * u,
+        0.07 * u,
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     } else {
       // ruko / bangunan pinggir jalan
-      const bw = 92 * s;
-      const bh = (96 + obj.seed * 70) * s;
+      const bw = 1.7 * u;
+      const bh = (1.7 + obj.seed * 1.1) * u;
       const tones = ["#8a6a55", "#77655e", "#96755a", "#6e5a68"];
       ctx.fillStyle = tones[Math.floor(obj.seed * 4) % 4];
       ctx.fillRect(p.x - bw / 2, baseY - bh, bw, bh);
       ctx.fillStyle = "rgba(0,0,0,0.22)";
-      ctx.fillRect(p.x - bw / 2, baseY - bh, bw, 7 * s);
+      ctx.fillRect(p.x - bw / 2, baseY - bh, bw, 0.1 * u);
       ctx.fillStyle = "rgba(255,220,150,0.9)";
       for (let r = 0; r < 3; r++) {
         for (let c = 0; c < 3; c++) {
           if ((r * 3 + c + Math.floor(obj.seed * 9)) % 3 === 0) continue;
           ctx.fillRect(
-            p.x - bw / 2 + (10 + c * 28) * s,
-            baseY - bh + (16 + r * 27) * s,
-            17 * s,
-            19 * s,
+            p.x - bw / 2 + (0.18 + c * 0.52) * u,
+            baseY - bh + (0.28 + r * 0.46) * u,
+            0.3 * u,
+            0.34 * u,
           );
         }
       }
       // awning warung
       ctx.fillStyle = obj.seed > 0.5 ? "#c0392b" : "#14957f";
       ctx.beginPath();
-      ctx.moveTo(p.x - bw / 2 - 4 * s, baseY - 26 * s);
-      ctx.lineTo(p.x + bw / 2 + 4 * s, baseY - 26 * s);
-      ctx.lineTo(p.x + bw / 2, baseY - 15 * s);
-      ctx.lineTo(p.x - bw / 2, baseY - 15 * s);
+      ctx.moveTo(p.x - bw / 2 - 0.07 * u, baseY - 0.44 * u);
+      ctx.lineTo(p.x + bw / 2 + 0.07 * u, baseY - 0.44 * u);
+      ctx.lineTo(p.x + bw / 2, baseY - 0.26 * u);
+      ctx.lineTo(p.x - bw / 2, baseY - 0.26 * u);
       ctx.closePath();
       ctx.fill();
     }
   }
 
+  function drawMotor(v, p) {
+    const u = p.u;
+    const w = 0.42 * u;
+    if (w < 3) return;
+    const s = w / 44; // skala detail, patokan lebar motor 44
+    const baseY = p.y;
+
+    ctx.save();
+    ctx.translate(p.x, baseY);
+    ctx.scale(s, s);
+
+    // bayangan
+    ctx.fillStyle = "rgba(0,0,0,0.38)";
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 26, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ban belakang
+    ctx.fillStyle = "#101216";
+    roundRect(-6, -26, 12, 27, 5);
+    ctx.fill();
+
+    // bodi motor
+    const bike = ctx.createLinearGradient(-20, -46, 20, -12);
+    bike.addColorStop(0, shade(v.color, 30));
+    bike.addColorStop(0.55, v.color);
+    bike.addColorStop(1, shade(v.color, -36));
+    ctx.fillStyle = bike;
+    ctx.beginPath();
+    ctx.moveTo(-19, -16);
+    ctx.quadraticCurveTo(-22, -38, -9, -44);
+    ctx.lineTo(9, -44);
+    ctx.quadraticCurveTo(22, -38, 19, -16);
+    ctx.quadraticCurveTo(8, -10, 0, -11);
+    ctx.quadraticCurveTo(-8, -10, -19, -16);
+    ctx.closePath();
+    ctx.fill();
+
+    // lampu belakang
+    const tail = ctx.createRadialGradient(0, -32, 1, 0, -32, 18);
+    tail.addColorStop(0, "rgba(255,80,70,0.8)");
+    tail.addColorStop(1, "rgba(255,60,50,0)");
+    ctx.fillStyle = tail;
+    ctx.fillRect(-19, -50, 38, 36);
+    ctx.fillStyle = "#e33b32";
+    roundRect(-7, -36, 14, 6, 3);
+    ctx.fill();
+
+    // jok
+    ctx.fillStyle = "#1d2126";
+    roundRect(-12, -50, 24, 8, 4);
+    ctx.fill();
+
+    // kaki pengendara
+    ctx.strokeStyle = "#2c3e50";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-11, -56);
+    ctx.lineTo(-21, -34);
+    ctx.moveTo(11, -56);
+    ctx.lineTo(21, -34);
+    ctx.stroke();
+
+    // jaket
+    const jacket = ctx.createLinearGradient(-18, -92, 18, -50);
+    jacket.addColorStop(0, shade(v.color, -18));
+    jacket.addColorStop(1, shade(v.color, -58));
+    ctx.fillStyle = jacket;
+    ctx.beginPath();
+    ctx.moveTo(-17, -50);
+    ctx.quadraticCurveTo(-20, -80, -11, -90);
+    ctx.quadraticCurveTo(0, -96, 11, -90);
+    ctx.quadraticCurveTo(20, -80, 17, -50);
+    ctx.quadraticCurveTo(0, -45, -17, -50);
+    ctx.closePath();
+    ctx.fill();
+
+    // lengan ke setang + spion
+    ctx.strokeStyle = shade(v.color, -42);
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(-15, -84);
+    ctx.quadraticCurveTo(-28, -72, -30, -56);
+    ctx.moveTo(15, -84);
+    ctx.quadraticCurveTo(28, -72, 30, -56);
+    ctx.stroke();
+    ctx.strokeStyle = "#20262c";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-32, -55);
+    ctx.lineTo(32, -55);
+    ctx.moveTo(-29, -55);
+    ctx.lineTo(-34, -66);
+    ctx.moveTo(29, -55);
+    ctx.lineTo(34, -66);
+    ctx.stroke();
+    [-40, 29].forEach(function (mx) {
+      ctx.fillStyle = "#20262c";
+      roundRect(mx, -72, 11, 7, 2);
+      ctx.fill();
+      ctx.fillStyle = "#b9d6e4";
+      roundRect(mx + 1.5, -70.5, 8, 4, 1.5);
+      ctx.fill();
+    });
+
+    // helm
+    const helmet = ctx.createRadialGradient(-5, -112, 3, 0, -102, 22);
+    helmet.addColorStop(0, shade(v.helmet, 42));
+    helmet.addColorStop(0.55, v.helmet);
+    helmet.addColorStop(1, shade(v.helmet, -42));
+    ctx.fillStyle = helmet;
+    ctx.beginPath();
+    ctx.arc(0, -102, 16, Math.PI, 0);
+    ctx.quadraticCurveTo(16, -88, 11, -86);
+    ctx.lineTo(-11, -86);
+    ctx.quadraticCurveTo(-16, -88, -16, -102);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.beginPath();
+    ctx.ellipse(-6, -110, 6, 3.2, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#12312d";
+    ctx.fillRect(-16, -93, 32, 3.4);
+
+    ctx.restore();
+  }
+
   function drawVehicle(v) {
     const p = project(v.x, v.z);
-    const s = p.scale;
-    let w = 92 * s;
-    let h = 62 * s;
-    if (v.kind === "bus" || v.kind === "truk") {
-      w = 104 * s;
-      h = 118 * s;
-    } else if (v.kind === "angkot") {
-      w = 88 * s;
-      h = 82 * s;
+    if (v.kind === "motor") {
+      drawMotor(v, p);
+      return;
     }
+    const u = p.u;
+    let w = 0.88 * u;
+    let h = 0.58 * u;
+    if (v.kind === "bus" || v.kind === "truk") {
+      w = 1.0 * u;
+      h = 1.12 * u;
+    } else if (v.kind === "angkot") {
+      w = 0.86 * u;
+      h = 0.8 * u;
+    }
+    if (w < 4) return;
+    const s = w / 92; // skala detail gambar kendaraan
     const x = p.x - w / 2;
     const y = p.y - h;
-    if (p.y < horizon - 4 || w < 3) return;
 
     // bayangan
     ctx.fillStyle = "rgba(0,0,0,0.38)";
@@ -472,7 +662,7 @@
     });
 
     // plat nomor
-    if (s > 0.22) {
+    if (w > 56) {
       ctx.fillStyle = "#15181c";
       roundRect(p.x - 17 * s, p.y - h * 0.24, 34 * s, 13 * s, 2 * s);
       ctx.fill();
@@ -489,15 +679,17 @@
   }
 
   function drawPlayer() {
-    const base = project(playerX, 1.55);
-    const cx = base.x;
+    // posisi layar pemain dari proyeksi yang sama dengan kendaraan
+    // lain (z kecil di depan kamera), biar sejajar lajurnya
+    const cx = project(playerX, 1.4).x;
     const groundY =
-      H - 16 + Math.sin(performance.now() / 90) * (speed > 5 ? 1.6 : 0);
+      H - 14 + Math.sin(performance.now() / 90) * (speed > 5 ? 1.6 : 0);
     const lean = steer * 0.16;
 
     ctx.save();
     ctx.translate(cx, groundY);
     ctx.rotate(lean);
+    ctx.scale(0.88, 0.88);
 
     // bayangan
     ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -710,14 +902,21 @@
     }
     drawSky();
     drawRoad();
-    const sortedSide = sideObjects.slice().sort(function (a, b) {
+    // kendaraan dan objek pinggir digambar bareng urut jarak,
+    // yang jauh duluan biar yang dekat menimpa dengan benar
+    const sprites = [];
+    sideObjects.forEach(function (obj) {
+      sprites.push({ z: obj.z, draw: drawSideObject, item: obj });
+    });
+    vehicles.forEach(function (v) {
+      sprites.push({ z: v.z, draw: drawVehicle, item: v });
+    });
+    sprites.sort(function (a, b) {
       return b.z - a.z;
     });
-    sortedSide.forEach(drawSideObject);
-    const sortedVehicles = vehicles.slice().sort(function (a, b) {
-      return b.z - a.z;
+    sprites.forEach(function (sp) {
+      sp.draw(sp.item);
     });
-    sortedVehicles.forEach(drawVehicle);
     drawPlayer();
     ctx.restore();
     if (state !== "menu") drawHud();
@@ -736,37 +935,41 @@
     playerX += steer * dt * (1.55 + speed / 90);
     playerX = Math.max(-1.92, Math.min(1.92, playerX));
 
-    const move = (speed / 36) * dt * 3.1;
+    const move = speed * zPerKmh * dt;
     distance += speed * dt * 0.28;
-    roadOffset += move * 3.2;
+    roadOffset += move;
     score -= dt * (26 + speed * 0.12);
 
     spawnTimer -= dt;
     if (spawnTimer <= 0) {
-      spawnVehicle();
-      const gap = Math.max(0.55, 1.25 - distance / 9000);
-      spawnTimer = gap * (0.75 + Math.random() * 0.6);
+      // spawn jauh di depan; kalau titik spawn lagi penuh, coba lagi sebentar
+      const spawned = spawnVehicle();
+      const gap = Math.max(0.9, 1.7 - distance / 9000);
+      spawnTimer = spawned ? gap * (0.8 + Math.random() * 0.55) : 0.3;
     }
 
+    moveTraffic(dt, speed);
     vehicles.forEach(function (v) {
-      v.z -= move * (1 - v.ownSpeed) * 3.4;
       if (!v.counted && v.z < 1.4) {
         v.counted = true;
+        const width =
+          v.kind === "motor"
+            ? 0.4
+            : v.kind === "bus" || v.kind === "truk"
+              ? 0.78
+              : 0.66;
         const gap = Math.abs(v.x - playerX);
-        if (gap > 0.62 && gap < 1.05 && invuln <= 0) {
+        if (gap > width && gap < width + 0.45 && invuln <= 0) {
           score += 120;
           nearMissText = "Nyelip tipis! +120";
           nearMissTimer = 1.1;
         }
       }
     });
-    vehicles = vehicles.filter(function (v) {
-      return v.z > -2;
-    });
 
     sideObjects.forEach(function (obj) {
-      obj.z -= move * 3.4;
-      if (obj.z < 1) {
+      obj.z -= move;
+      if (obj.z < 0.5) {
         obj.z += 88;
         obj.kind = Math.floor(Math.random() * 3);
         obj.seed = Math.random();
@@ -777,7 +980,12 @@
     if (invuln <= 0) {
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles[i];
-        const width = v.kind === "bus" || v.kind === "truk" ? 0.78 : 0.66;
+        const width =
+          v.kind === "motor"
+            ? 0.4
+            : v.kind === "bus" || v.kind === "truk"
+              ? 0.78
+              : 0.66;
         if (v.z > 0.8 && v.z < 2.5 && Math.abs(v.x - playerX) < width) {
           score -= 650;
           speed = Math.max(22, speed * 0.45);
@@ -825,10 +1033,13 @@
     lastTime = now;
     if (state === "main") update(dt);
     else {
-      roadOffset += dt * 2;
+      // tampilan menu: jalan pelan, lalu lintas tetap jalan searah
+      const cruise = 32 * zPerKmh * dt;
+      roadOffset += cruise;
+      moveTraffic(dt, 32);
       sideObjects.forEach(function (obj) {
-        obj.z -= dt * 3;
-        if (obj.z < 1) obj.z += 88;
+        obj.z -= cruise;
+        if (obj.z < 0.5) obj.z += 88;
       });
     }
     draw();
@@ -837,6 +1048,10 @@
 
   function startGame() {
     resetGame();
+    // lalu lintas awal tersebar jauh di depan, pemain menyusul dari belakang
+    for (let i = 0; i < 8; i++) {
+      spawnVehicle(20 + i * 10 + Math.random() * 5);
+    }
     state = "main";
     overlay.classList.add("hidden");
     canvas.focus();

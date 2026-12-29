@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://tools-by-fatzz.vercel.app/sitemap.xml
+Sitemap: https://tools-byfatzz.vercel.app/sitemap.xml

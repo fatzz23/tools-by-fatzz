@@ -672,6 +672,7 @@ function refreshIQC() {
   "iqc-bg1",
   "iqc-bg2",
 ].forEach((id) => $(id).addEventListener("input", refreshIQC));
+$("iqc-op").addEventListener("change", refreshIQC);
 setupSeg("iqc-theme", refreshIQC);
 setupSeg("iqc-bgtype", (v) => {
   $("iqc-bgcolor-row").style.display =
